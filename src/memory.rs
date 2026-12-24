@@ -13,6 +13,8 @@
 //! back to normal replacement, so the manager is hybrid: sometimes diff-based,
 //! sometimes normal.
 
+use std::sync::Arc;
+
 use crate::error::{Error, Result};
 use crate::eval::{values_equal, Value};
 
@@ -162,6 +164,14 @@ impl MemoryManager {
         new_value: Value,
         mode: UpdateMode,
     ) -> Result<UpdateKind> {
+        self.validate(handle)?;
+        if mode == UpdateMode::ForceNormal {
+            let space = &mut self.spaces[handle.id];
+            space.base = new_value;
+            space.patches.clear();
+            self.stats.normal_updates += 1;
+            return Ok(UpdateKind::Normal);
+        }
         let current = self.read(handle)?;
         if values_equal(&current, &new_value) {
             self.stats.noop_updates += 1;
@@ -246,6 +256,16 @@ impl MemoryManager {
 
     pub fn active_patches(&self) -> usize {
         self.spaces.iter().map(|s| s.patches.len()).sum()
+    }
+
+    pub fn reset_stats(&mut self) {
+        let occupied = self.spaces.iter().filter(|s| s.occupied).count();
+        let total_spaces = self.spaces.len();
+        self.stats = MemoryStats {
+            occupied,
+            total_spaces,
+            ..MemoryStats::default()
+        };
     }
 
     pub fn stats_summary(&self) -> String {
@@ -347,10 +367,10 @@ fn apply_patch(current: &Value, path: &[PathSeg], new_value: &Value) -> Result<V
                     i
                 )));
             }
-            let mut fields = fields.clone();
+            let mut fields = fields.as_ref().clone();
             let updated = apply_patch(&fields[*i], &path[1..], new_value)?;
             fields[*i] = updated;
-            Ok(Value::Data(name.clone(), fields))
+            Ok(Value::Data(name.clone(), Arc::new(fields)))
         }
         (PathSeg::RecordField(fname), Value::Record(name, fields)) => {
             let idx = fields
@@ -362,10 +382,10 @@ fn apply_patch(current: &Value, path: &[PathSeg], new_value: &Value) -> Result<V
                         fname
                     ))
                 })?;
-            let mut fields = fields.clone();
+            let mut fields = fields.as_ref().clone();
             let updated = apply_patch(&fields[idx].1, &path[1..], new_value)?;
             fields[idx].1 = updated;
-            Ok(Value::Record(name.clone(), fields))
+            Ok(Value::Record(name.clone(), Arc::new(fields)))
         }
         _ => Err(Error::new("diff patch path does not match value shape")),
     }

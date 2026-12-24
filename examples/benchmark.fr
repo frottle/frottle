@@ -64,6 +64,7 @@ fn diffLoop(s: Space<Big>, n: Int) -> Unit {
 }
 
 fn benchDiffMemory() -> Int {
+    memoryResetStats(());
     let start = nowNanos(());
     let s = spaceNew(Big { a: 1, b: 2, c: 3, d: 4, e: 5, f: 6 });
     diffLoop(s, 200);
@@ -83,6 +84,7 @@ fn normalLoop(s: Space<Big>, n: Int) -> Unit {
 }
 
 fn benchNormalMemory() -> Int {
+    memoryResetStats(());
     let start = nowNanos(());
     let s = spaceNew(Big { a: 1, b: 2, c: 3, d: 4, e: 5, f: 6 });
     normalLoop(s, 200);

@@ -157,6 +157,51 @@ pub fn builtin_type_env() -> TypeEnv {
         "memoryStats".to_string(),
         Scheme::mono(Type::fun(Type::Unit, Type::String)),
     );
+    env.insert(
+        "memoryResetStats".to_string(),
+        Scheme::mono(Type::fun(Type::Unit, Type::Unit)),
+    );
+    env.insert(
+        "forever".to_string(),
+        Scheme::poly(
+            vec![SCHEME_VAR_BASE],
+            Type::fun(Type::fun(Type::Unit, v(0)), Type::Unit),
+        ),
+    );
+    env.insert(
+        "whileLoop".to_string(),
+        Scheme::mono(Type::fun(
+            Type::fun(Type::Unit, Type::Bool),
+            Type::fun(Type::fun(Type::Unit, Type::Unit), Type::Unit),
+        )),
+    );
+    env.insert(
+        "strChars".to_string(),
+        Scheme::mono(Type::fun(
+            Type::String,
+            Type::Con("List".to_string(), vec![Type::String]),
+        )),
+    );
+    env.insert(
+        "splitLines".to_string(),
+        Scheme::mono(Type::fun(
+            Type::String,
+            Type::Con("List".to_string(), vec![Type::String]),
+        )),
+    );
+    for name in ["strContains", "strStartsWith"] {
+        env.insert(
+            name.to_string(),
+            Scheme::mono(Type::fun(
+                Type::String,
+                Type::fun(Type::String, Type::Bool),
+            )),
+        );
+    }
+    env.insert(
+        "charCode".to_string(),
+        Scheme::mono(Type::fun(Type::String, Type::Int)),
+    );
 
     // Float, low-precision formats, subnormal control, and quantized math.
     env.insert(
@@ -347,6 +392,14 @@ pub fn builtin_type_env() -> TypeEnv {
     env.insert(
         "envVar".to_string(),
         Scheme::mono(Type::fun(Type::String, Type::String)),
+    );
+    env.insert(
+        "argCount".to_string(),
+        Scheme::mono(Type::fun(Type::Unit, Type::Int)),
+    );
+    env.insert(
+        "argAt".to_string(),
+        Scheme::mono(Type::fun(Type::Int, Type::String)),
     );
     env.insert(
         "runCommand".to_string(),

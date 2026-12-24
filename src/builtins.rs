@@ -4,6 +4,7 @@ use std::sync::Arc;
 use crate::error::{Error, Result};
 use crate::eval::{format_value, Builtin, BuiltinFn, EnvNode, Value};
 use crate::memory::{SpaceRef, UpdateMode};
+use crate::span::Span;
 
 fn define(env: &Arc<EnvNode>, name: &str, arity: usize, func: BuiltinFn) {
     let builtin = Arc::new(Builtin {
@@ -99,9 +100,9 @@ fn list_values(value: &Value) -> Result<Vec<Value>> {
 }
 
 fn list_from_values(values: Vec<Value>) -> Value {
-    let mut acc = Value::Data("List::Nil".to_string(), Vec::new());
+    let mut acc = Value::Data("List::Nil".to_string(), Arc::new(Vec::new()));
     for value in values.into_iter().rev() {
-        acc = Value::Data("List::Cons".to_string(), vec![value, acc]);
+        acc = Value::Data("List::Cons".to_string(), Arc::new(vec![value, acc]));
     }
     acc
 }
@@ -326,6 +327,86 @@ pub fn install_builtins(env: &Arc<EnvNode>) {
             "memoryStats expects Unit, found {}",
             other.type_name()
         ))),
+    });
+
+    define(env, "memoryResetStats", 1, |ev, args| match &args[0] {
+        Value::Unit => {
+            ev.memory.reset_stats();
+            Ok(Value::Unit)
+        }
+        other => Err(Error::new(format!(
+            "memoryResetStats expects Unit, found {}",
+            other.type_name()
+        ))),
+    });
+
+    define(env, "forever", 1, |ev, args| {
+        let f = args[0].clone();
+        if !f.is_function() {
+            return Err(Error::new(format!(
+                "forever expects a function, found {}",
+                f.type_name()
+            )));
+        }
+        loop {
+            ev.apply(f.clone(), Value::Unit, Span::default())?;
+        }
+    });
+
+    define(env, "whileLoop", 2, |ev, args| {
+        let cond = args[0].clone();
+        let body = args[1].clone();
+        if !cond.is_function() || !body.is_function() {
+            return Err(Error::new("whileLoop expects two functions"));
+        }
+        loop {
+            match ev.apply(cond.clone(), Value::Unit, Span::default())? {
+                Value::Bool(true) => {
+                    ev.apply(body.clone(), Value::Unit, Span::default())?;
+                }
+                Value::Bool(false) => return Ok(Value::Unit),
+                other => {
+                    return Err(Error::new(format!(
+                        "whileLoop condition must be Bool, found {}",
+                        other.type_name()
+                    )))
+                }
+            }
+        }
+    });
+
+    define(env, "strChars", 1, |_ev, args| {
+        let s = string_arg(&args[0])?;
+        let chars: Vec<Value> = s.chars().map(|c| Value::String(c.to_string())).collect();
+        Ok(list_from_values(chars))
+    });
+
+    define(env, "splitLines", 1, |_ev, args| {
+        let s = string_arg(&args[0])?;
+        let lines: Vec<Value> = s.lines().map(|l| Value::String(l.to_string())).collect();
+        Ok(list_from_values(lines))
+    });
+
+    define(env, "strContains", 2, |_ev, args| match (&args[0], &args[1]) {
+        (Value::String(haystack), Value::String(needle)) => {
+            Ok(Value::Bool(haystack.contains(needle.as_str())))
+        }
+        _ => Err(Error::new("strContains expects two Strings")),
+    });
+
+    define(env, "strStartsWith", 2, |_ev, args| match (&args[0], &args[1]) {
+        (Value::String(s), Value::String(prefix)) => {
+            Ok(Value::Bool(s.starts_with(prefix.as_str())))
+        }
+        _ => Err(Error::new("strStartsWith expects two Strings")),
+    });
+
+    define(env, "charCode", 1, |_ev, args| {
+        let s = string_arg(&args[0])?;
+        s.chars()
+            .next()
+            .map(|c| Value::Int(c as i64))
+            .ok_or_else(|| Error::new("charCode expects a non-empty string"))
     });
 
     // --- Float, low-precision formats, subnormal control, quantized math ---
@@ -666,6 +747,22 @@ pub fn install_builtins(env: &Arc<EnvNode>) {
     define(env, "envVar", 1, |_ev, args| {
         let name = string_arg(&args[0])?;
         Ok(Value::String(std::env::var(name).unwrap_or_default()))
+    });
+
+    define(env, "argCount", 1, |ev, args| match &args[0] {
+        Value::Unit => Ok(Value::Int(ev.args.len() as i64)),
+        other => Err(Error::new(format!(
+            "argCount expects Unit, found {}",
+            other.type_name()
+        ))),
+    });
+
+    define(env, "argAt", 1, |ev, args| {
+        let i = int_arg(&args[0])?;
+        if i < 0 || i as usize >= ev.args.len() {
+            return Err(Error::new(format!("argAt index {} is out of range", i)));
+        }
+        Ok(Value::String(ev.args[i as usize].clone()))
     });
 
     define(env, "runCommand", 2, |_ev, args| {

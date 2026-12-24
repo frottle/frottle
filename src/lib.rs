@@ -63,11 +63,16 @@ pub fn check_source(user_source: &str) -> Result<TypeChecker> {
 }
 
 pub fn run_source(user_source: &str) -> Result<Value> {
+    run_source_with_args(user_source, Vec::new())
+}
+
+pub fn run_source_with_args(user_source: &str, args: Vec<String>) -> Result<Value> {
     with_big_stack(|| {
         let program = parse_program(user_source)?;
         let mut tc = load_prelude_tc()?;
         tc.check_program(&program)?;
         let mut ev = load_prelude_ev()?;
+        ev.set_args(args);
         ev.install_program(&program)?;
         ev.call_main()
     })

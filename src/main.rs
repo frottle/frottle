@@ -3,7 +3,7 @@ use std::io::{self, BufRead, Write};
 use std::process;
 
 use frottle::eval::format_value;
-use frottle::{check_source, eval_expression, run_source, Session};
+use frottle::{check_source, eval_expression, Session};
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
@@ -133,8 +133,8 @@ fn main() {
             0
         }
         [cmd] if cmd == "repl" => run_repl(),
-        [cmd, path] if cmd == "run" => match read_file(path) {
-            Ok(src) => match run_source(&src) {
+        [cmd, path, rest @ ..] if cmd == "run" => match read_file(path) {
+            Ok(src) => match frottle::run_source_with_args(&src, rest.to_vec()) {
                 Ok(_) => 0,
                 Err(e) => {
                     eprintln!("error: {}", e);

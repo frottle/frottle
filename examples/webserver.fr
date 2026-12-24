@@ -71,9 +71,11 @@ fn handleClient(client: Int, state: Space<State>) -> Unit {
 }
 
 fn serve(listener: Int, state: Space<State>) -> Unit {
-    let client = tcpAccept(listener);
-    handleClient(client, state);
-    serve(listener, state)
+    forever(|| {
+        let client = tcpAccept(listener);
+        handleClient(client, state);
+        ()
+    })
 }
 
 fn main() {

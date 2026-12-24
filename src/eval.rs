@@ -41,8 +41,8 @@ pub enum Value {
     String(String),
     Unit,
     Tuple(Vec<Value>),
-    Data(String, Vec<Value>),
-    Record(String, Vec<(String, Value)>),
+    Data(String, Arc<Vec<Value>>),
+    Record(String, Arc<Vec<(String, Value)>>),
     Space(SpaceRef),
     Mapped(Arc<MappedFile>),
     Closure(Arc<Closure>),
@@ -269,6 +269,7 @@ pub struct Evaluator {
     pub memory: MemoryManager,
     pub float_control: FloatControl,
     pub net: NetState,
+    pub args: Vec<String>,
     pub short_ctors: HashMap<String, String>,
     pub ambiguous_ctors: HashSet<String>,
     pub struct_fields: HashMap<String, Vec<String>>,
@@ -286,6 +287,7 @@ impl Evaluator {
             memory: MemoryManager::new(),
             float_control: FloatControl::default(),
             net: NetState::new(),
+            args: Vec::new(),
             short_ctors: HashMap::new(),
             ambiguous_ctors: HashSet::new(),
             struct_fields: HashMap::new(),
@@ -298,9 +300,13 @@ impl Evaluator {
         self.top = EnvNode::new(Some(self.top.clone()));
     }
 
+    pub fn set_args(&mut self, args: Vec<String>) {
+        self.args = args;
+    }
+
     fn install_ctor(&mut self, canonical: &str, short: &str, arity: usize) {
         let value = if arity == 0 {
-            Value::Data(canonical.to_string(), Vec::new())
+            Value::Data(canonical.to_string(), Arc::new(Vec::new()))
         } else {
             Value::Builtin(Arc::new(Builtin {
                 name: canonical.to_string(),
@@ -743,7 +749,7 @@ impl Evaluator {
             })?;
             ordered.push((fname, v));
         }
-        Ok(Value::Record(name.to_string(), ordered))
+        Ok(Value::Record(name.to_string(), Arc::new(ordered)))
     }
 
     #[inline(never)]
@@ -758,9 +764,9 @@ impl Evaluator {
         match field {
             FieldAccess::Name(fname) => match value {
                 Value::Record(sname, fields) => fields
-                    .into_iter()
+                    .iter()
                     .find(|(n, _)| n == fname)
-                    .map(|(_, v)| v)
+                    .map(|(_, v)| v.clone())
                     .ok_or_else(|| {
                         Error::at(
                             format!("struct `{}` has no field `{}`", sname, fname),
@@ -1052,7 +1058,7 @@ impl Evaluator {
         args.push(arg);
         if args.len() == b.arity {
             if let Some(ctor) = &b.ctor_name {
-                Ok(Value::Data(ctor.clone(), args))
+                Ok(Value::Data(ctor.clone(), Arc::new(args)))
             } else {
                 (b.func)(self, args)
             }

@@ -1,0 +1,2829 @@
+// Frottle self-hosted interpreter.
+//
+// This file is a Frottle program that lexes, parses, and evaluates Frottle
+// programs. It is the stage-1 implementation of the language; the Rust binary
+// is only a bootstrap seed.
+//
+// Run a program through the self-hosted interpreter with:
+//   FROTTLE_PROGRAM=examples/smoke.fr frottle run selfhost/frottle.fr
+
+enum TokKind {
+    TInt(Int),
+    TFloat(Float),
+    TStr(String),
+    TIdent(String),
+    TLParen,
+    TRParen,
+    TLBracket,
+    TRBracket,
+    TLBrace,
+    TRBrace,
+    TComma,
+    TColon,
+    TColonColon,
+    TSemi,
+    TDot,
+    THash,
+    TArrow,
+    TFatArrow,
+    TPipe,
+    TEquals,
+    TPlus,
+    TMinus,
+    TStar,
+    TSlash,
+    TPercent,
+    TBang,
+    TEqEq,
+    TNotEq,
+    TLt,
+    TLe,
+    TGt,
+    TGe,
+    TAndAnd,
+    TOrOr,
+    TPlusPlus,
+    TEof,
+}
+
+struct Token {
+    kind: TokKind,
+    line: Int,
+}
+
+enum TypeExpr {
+    TyName(String, List<TypeExpr>),
+    TyFun(TypeExpr, TypeExpr),
+    TyTuple(List<TypeExpr>),
+    TyUnit,
+}
+
+enum Pattern {
+    PWild,
+    PVar(String),
+    PInt(Int),
+    PFloat(Float),
+    PBool(Bool),
+    PStr(String),
+    PUnit,
+    PTuple(List<Pattern>),
+    PCtor(String, List<Pattern>),
+    PAnnot(Pattern, TypeExpr),
+}
+
+struct Param {
+    pat: Pattern,
+    ty: TypeExpr,
+}
+
+struct FieldDecl {
+    name: String,
+    ty: TypeExpr,
+}
+
+struct VariantDecl {
+    name: String,
+    fields: List<TypeExpr>,
+}
+
+struct EnumDecl {
+    name: String,
+    params: List<String>,
+    variants: List<VariantDecl>,
+}
+
+struct StructDecl {
+    name: String,
+    params: List<String>,
+    fields: List<FieldDecl>,
+}
+
+enum FieldSel {
+    FName(String),
+    FIndex(Int),
+}
+
+enum BinOp {
+    BAdd,
+    BSub,
+    BMul,
+    BDiv,
+    BMod,
+    BEq,
+    BNe,
+    BLt,
+    BLe,
+    BGt,
+    BGe,
+    BAnd,
+    BOr,
+    BConcat,
+}
+
+enum Stmt {
+    SLet(Pattern, Expr, Bool),
+    SExpr(Expr),
+}
+
+struct MatchArm {
+    pat: Pattern,
+    body: Expr,
+}
+
+enum Expr {
+    EInt(Int),
+    EFloat(Float),
+    EBool(Bool),
+    EStr(String),
+    EUnit,
+    EVar(String),
+    ELambda(Pattern, Expr),
+    ECall(Expr, List<Expr>),
+    EBlock(List<Stmt>, Option<Expr>),
+    EIf(Expr, Expr, Expr),
+    EMatch(Expr, List<MatchArm>),
+    EBin(BinOp, Expr, Expr),
+    ENot(Expr),
+    ENeg(Expr),
+    ETuple(List<Expr>),
+    ERecord(String, List<(String, Expr)>),
+    EField(Expr, FieldSel),
+    EAnnot(Expr, TypeExpr),
+}
+
+struct FnDecl {
+    name: String,
+    params: List<Param>,
+    ret: TypeExpr,
+    reqs: List<Expr>,
+    enss: List<Expr>,
+    body: Expr,
+}
+
+struct ConstDecl {
+    name: String,
+    ty: TypeExpr,
+    value: Expr,
+}
+
+enum Decl {
+    DEnum(EnumDecl),
+    DStruct(StructDecl),
+    DFn(FnDecl),
+    DConst(ConstDecl),
+}
+
+struct Program {
+    decls: List<Decl>,
+}
+
+enum Value {
+    VInt(Int),
+    VFloat(Float),
+    VBool(Bool),
+    VStr(String),
+    VUnit,
+    VTuple(List<Value>),
+    VData(String, List<Value>),
+    VRecord(String, List<(String, Value)>),
+    VSpace(Space<Value>),
+    VCell(Space<Value>),
+    VMapped(Mapped),
+    VClosure(Pattern, Expr, List<(String, Value)>),
+    VFn(FnDecl, List<Value>),
+    VBuiltin(String, List<Value>),
+    VCtor(String, Int, List<Value>),
+}
+
+struct Ctx {
+    globals: Space<List<(String, Value)>>,
+    ctors: Space<List<(String, String)>>,
+    structs: Space<List<(String, List<String>)>>,
+}
+
+// --- Generic helpers -------------------------------------------------------
+
+fn listTail<T>(xs: List<T>) -> List<T> {
+    match xs {
+        Nil => Nil,
+        Cons(_, rest) => rest,
+    }
+}
+
+fn listGet<T>(xs: List<T>, i: Int) -> Option<T> {
+    if i < 0 {
+        None
+    } else {
+        match xs {
+            Nil => None,
+            Cons(x, rest) => if i == 0 { Some(x) } else { listGet(rest, i - 1) },
+        }
+    }
+}
+
+fn reverseList<T>(xs: List<T>) -> List<T> {
+    let input = spaceNew(xs);
+    let out: Space<List<T>> = spaceNew(Nil);
+    whileLoop(
+        || match spaceRead(input) {
+            Nil => false,
+            _ => true,
+        },
+        || match spaceRead(input) {
+            Nil => (),
+            Cons(x, rest) => {
+                spaceUpdateNormal(out, Cons(x, spaceRead(out)));
+                spaceUpdateNormal(input, rest)
+            },
+        }
+    );
+    spaceRead(out)
+}
+
+// --- Lexer -----------------------------------------------------------------
+
+fn isDigitChar(c: String) -> Bool {
+    let n = charCode(c);
+    n >= 48 && n <= 57
+}
+
+fn isAlphaChar(c: String) -> Bool {
+    let n = charCode(c);
+    (n >= 65 && n <= 90) || (n >= 97 && n <= 122) || n == 95
+}
+
+fn isAlphaNumChar(c: String) -> Bool {
+    isAlphaChar(c) || isDigitChar(c)
+}
+
+fn startsWithTwo(cs: List<String>, a: String, b: String) -> Bool {
+    match cs {
+        Nil => false,
+        Cons(c1, rest) => if c1 == a {
+            match rest {
+                Nil => false,
+                Cons(c2, _) => c2 == b,
+            }
+        } else {
+            false
+        },
+    }
+}
+
+fn pop2(chars: Space<List<String>>) -> Unit {
+    spaceUpdateNormal(chars, listTail(listTail(spaceRead(chars))))
+}
+
+fn pushToken(tokens: Space<List<Token>>, kind: TokKind, line: Int) -> Unit {
+    spaceUpdateNormal(tokens, Cons(Token { kind: kind, line: line }, spaceRead(tokens)))
+}
+
+fn skipLineComment(chars: Space<List<String>>) -> Unit {
+    whileLoop(
+        || match spaceRead(chars) {
+            Nil => false,
+            Cons(c, _) => c != "\n",
+        },
+        || match spaceRead(chars) {
+            Nil => (),
+            Cons(_, rest) => spaceUpdateNormal(chars, rest),
+        }
+    )
+}
+
+fn skipBlockComment(chars: Space<List<String>>) -> Unit {
+    pop2(chars);
+    let depth = spaceNew(1);
+    whileLoop(
+        || spaceRead(depth) > 0,
+        || {
+            let cs = spaceRead(chars);
+            match cs {
+                Nil => error("unterminated block comment"),
+                Cons(_, _) => {
+                    if startsWithTwo(cs, "/", "*") {
+                        pop2(chars);
+                        spaceUpdateNormal(depth, spaceRead(depth) + 1)
+                    } else if startsWithTwo(cs, "*", "/") {
+                        pop2(chars);
+                        spaceUpdateNormal(depth, spaceRead(depth) - 1)
+                    } else {
+                        spaceUpdateNormal(chars, listTail(cs))
+                    }
+                }
+            }
+        }
+    )
+}
+
+fn skipTrivia(chars: Space<List<String>>, line: Space<Int>) -> Unit {
+    whileLoop(
+        || {
+            let cs = spaceRead(chars);
+            match cs {
+                Nil => false,
+                Cons(c, _) => {
+                    if c == " " || c == "\t" || c == "\r" || c == "\n" {
+                        true
+                    } else if c == "/" {
+                        startsWithTwo(cs, "/", "/") || startsWithTwo(cs, "/", "*")
+                    } else {
+                        false
+                    }
+                }
+            }
+        },
+        || {
+            let cs = spaceRead(chars);
+            match cs {
+                Nil => (),
+                Cons(c, rest) => {
+                    if c == "\n" {
+                        spaceUpdateNormal(line, spaceRead(line) + 1);
+                        spaceUpdateNormal(chars, rest)
+                    } else if c == " " || c == "\t" || c == "\r" {
+                        spaceUpdateNormal(chars, rest)
+                    } else if c == "/" && startsWithTwo(cs, "/", "/") {
+                        skipLineComment(chars)
+                    } else if c == "/" && startsWithTwo(cs, "/", "*") {
+                        skipBlockComment(chars)
+                    } else {
+                        ()
+                    }
+                }
+            }
+        }
+    )
+}
+
+fn lexNumber(chars: Space<List<String>>, line: Space<Int>, tokens: Space<List<Token>>) -> Unit {
+    let text = spaceNew("");
+    let isFloat = spaceNew(false);
+    whileLoop(
+        || match spaceRead(chars) {
+            Cons(c, _) => isDigitChar(c),
+            Nil => false,
+        },
+        || match spaceRead(chars) {
+            Cons(c, rest) => {
+                spaceUpdateNormal(text, spaceRead(text) ++ c);
+                spaceUpdateNormal(chars, rest)
+            },
+            Nil => (),
+        }
+    );
+    let cs1 = spaceRead(chars);
+    match cs1 {
+        Cons(c, rest) => {
+            if c == "." {
+                match rest {
+                    Cons(d, _) => {
+                        if isDigitChar(d) {
+                            spaceUpdateNormal(isFloat, true);
+                            spaceUpdateNormal(text, spaceRead(text) ++ ".");
+                            spaceUpdateNormal(chars, rest);
+                            whileLoop(
+                                || match spaceRead(chars) {
+                                    Cons(ch, _) => isDigitChar(ch),
+                                    Nil => false,
+                                },
+                                || match spaceRead(chars) {
+                                    Cons(ch, r) => {
+                                        spaceUpdateNormal(text, spaceRead(text) ++ ch);
+                                        spaceUpdateNormal(chars, r)
+                                    },
+                                    Nil => (),
+                                }
+                            )
+                        } else {
+                            ()
+                        }
+                    },
+                    Nil => (),
+                }
+            } else {
+                ()
+            }
+        },
+        Nil => (),
+    };
+    let cs2 = spaceRead(chars);
+    match cs2 {
+        Cons(c, rest) => {
+            if c == "e" || c == "E" {
+                let expOk = match rest {
+                    Cons(d, _) => if d == "+" || d == "-" {
+                        match listTail(rest) {
+                            Cons(d2, _) => isDigitChar(d2),
+                            Nil => false,
+                        }
+                    } else {
+                        isDigitChar(d)
+                    },
+                    Nil => false,
+                };
+                if expOk {
+                    spaceUpdateNormal(isFloat, true);
+                    spaceUpdateNormal(text, spaceRead(text) ++ c);
+                    spaceUpdateNormal(chars, rest);
+                    let signCs = spaceRead(chars);
+                    match signCs {
+                        Cons(s, r) => if s == "+" || s == "-" {
+                            spaceUpdateNormal(text, spaceRead(text) ++ s);
+                            spaceUpdateNormal(chars, r)
+                        } else {
+                            ()
+                        },
+                        Nil => (),
+                    };
+                    whileLoop(
+                        || match spaceRead(chars) {
+                            Cons(ch, _) => isDigitChar(ch),
+                            Nil => false,
+                        },
+                        || match spaceRead(chars) {
+                            Cons(ch, r) => {
+                                spaceUpdateNormal(text, spaceRead(text) ++ ch);
+                                spaceUpdateNormal(chars, r)
+                            },
+                            Nil => (),
+                        }
+                    )
+                } else {
+                    ()
+                }
+            } else {
+                ()
+            }
+        },
+        Nil => (),
+    };
+    let t = spaceRead(text);
+    if spaceRead(isFloat) {
+        pushToken(tokens, TFloat(strToFloat(t)), spaceRead(line))
+    } else {
+        pushToken(tokens, TInt(strToInt(t)), spaceRead(line))
+    }
+}
+
+fn lexIdent(chars: Space<List<String>>, line: Space<Int>, tokens: Space<List<Token>>) -> Unit {
+    let text = spaceNew("");
+    whileLoop(
+        || match spaceRead(chars) {
+            Cons(c, _) => isAlphaNumChar(c),
+            Nil => false,
+        },
+        || match spaceRead(chars) {
+            Cons(c, rest) => {
+                spaceUpdateNormal(text, spaceRead(text) ++ c);
+                spaceUpdateNormal(chars, rest)
+            },
+            Nil => (),
+        }
+    );
+    pushToken(tokens, TIdent(spaceRead(text)), spaceRead(line))
+}
+
+fn lexString(chars: Space<List<String>>, line: Space<Int>, tokens: Space<List<Token>>) -> Unit {
+    spaceUpdateNormal(chars, listTail(spaceRead(chars)));
+    let out = spaceNew("");
+    let done = spaceNew(false);
+    whileLoop(
+        || !spaceRead(done),
+        || {
+            match spaceRead(chars) {
+                Nil => error("unterminated string literal"),
+                Cons(c, rest) => {
+                    if c == "\"" {
+                        spaceUpdateNormal(chars, rest);
+                        spaceUpdateNormal(done, true)
+                    } else if c == "\\" {
+                        spaceUpdateNormal(chars, rest);
+                        match spaceRead(chars) {
+                            Nil => error("unterminated string escape"),
+                            Cons(esc, rest2) => {
+                                let decoded = if esc == "n" { "\n" }
+                                    else if esc == "t" { "\t" }
+                                    else if esc == "r" { "\r" }
+                                    else if esc == "\\" { "\\" }
+                                    else if esc == "\"" { "\"" }
+                                    else { error("unknown string escape") };
+                                spaceUpdateNormal(out, spaceRead(out) ++ decoded);
+                                spaceUpdateNormal(chars, rest2)
+                            }
+                        }
+                    } else if c == "\n" {
+                        spaceUpdateNormal(line, spaceRead(line) + 1);
+                        spaceUpdateNormal(out, spaceRead(out) ++ c);
+                        spaceUpdateNormal(chars, rest)
+                    } else {
+                        spaceUpdateNormal(out, spaceRead(out) ++ c);
+                        spaceUpdateNormal(chars, rest)
+                    }
+                }
+            }
+        }
+    );
+    pushToken(tokens, TStr(spaceRead(out)), spaceRead(line))
+}
+
+fn lexPunct(chars: Space<List<String>>, line: Space<Int>, tokens: Space<List<Token>>) -> Unit {
+    let cs = spaceRead(chars);
+    match cs {
+        Nil => (),
+        Cons(c, rest) => {
+            if startsWithTwo(cs, "-", ">") {
+                pop2(chars);
+                pushToken(tokens, TArrow, spaceRead(line))
+            } else if startsWithTwo(cs, "=", ">") {
+                pop2(chars);
+                pushToken(tokens, TFatArrow, spaceRead(line))
+            } else if startsWithTwo(cs, ":", ":") {
+                pop2(chars);
+                pushToken(tokens, TColonColon, spaceRead(line))
+            } else if startsWithTwo(cs, "=", "=") {
+                pop2(chars);
+                pushToken(tokens, TEqEq, spaceRead(line))
+            } else if startsWithTwo(cs, "!", "=") {
+                pop2(chars);
+                pushToken(tokens, TNotEq, spaceRead(line))
+            } else if startsWithTwo(cs, "<", "=") {
+                pop2(chars);
+                pushToken(tokens, TLe, spaceRead(line))
+            } else if startsWithTwo(cs, ">", "=") {
+                pop2(chars);
+                pushToken(tokens, TGe, spaceRead(line))
+            } else if startsWithTwo(cs, "&", "&") {
+                pop2(chars);
+                pushToken(tokens, TAndAnd, spaceRead(line))
+            } else if startsWithTwo(cs, "|", "|") {
+                pop2(chars);
+                pushToken(tokens, TOrOr, spaceRead(line))
+            } else if startsWithTwo(cs, "+", "+") {
+                pop2(chars);
+                pushToken(tokens, TPlusPlus, spaceRead(line))
+            } else {
+                spaceUpdateNormal(chars, rest);
+                let kind = if c == "(" { TLParen }
+                    else if c == ")" { TRParen }
+                    else if c == "[" { TLBracket }
+                    else if c == "]" { TRBracket }
+                    else if c == "{" { TLBrace }
+                    else if c == "}" { TRBrace }
+                    else if c == "," { TComma }
+                    else if c == ":" { TColon }
+                    else if c == ";" { TSemi }
+                    else if c == "." { TDot }
+                    else if c == "#" { THash }
+                    else if c == "|" { TPipe }
+                    else if c == "=" { TEquals }
+                    else if c == "+" { TPlus }
+                    else if c == "-" { TMinus }
+                    else if c == "*" { TStar }
+                    else if c == "/" { TSlash }
+                    else if c == "%" { TPercent }
+                    else if c == "!" { TBang }
+                    else if c == "<" { TLt }
+                    else if c == ">" { TGt }
+                    else { error("unexpected character `" ++ c ++ "` in source") };
+                pushToken(tokens, kind, spaceRead(line))
+            }
+        }
+    }
+}
+
+fn lexAll(src: String) -> List<Token> {
+    let chars = spaceNew(strChars(src));
+    let line = spaceNew(1);
+    let tokens: Space<List<Token>> = spaceNew(Nil);
+    whileLoop(
+        || match spaceRead(chars) {
+            Nil => false,
+            _ => true,
+        },
+        || {
+            skipTrivia(chars, line);
+            match spaceRead(chars) {
+                Nil => (),
+                Cons(c, _) => {
+                    if isDigitChar(c) {
+                        lexNumber(chars, line, tokens)
+                    } else if isAlphaChar(c) {
+                        lexIdent(chars, line, tokens)
+                    } else if c == "\"" {
+                        lexString(chars, line, tokens)
+                    } else {
+                        lexPunct(chars, line, tokens)
+                    }
+                }
+            }
+        }
+    );
+    pushToken(tokens, TEof, spaceRead(line));
+    reverseList(spaceRead(tokens))
+}
+
+// --- Parser ----------------------------------------------------------------
+
+struct Parser {
+    tokens: Space<List<Token>>,
+}
+
+fn parserNew(tokens: List<Token>) -> Parser {
+    Parser { tokens: spaceNew(tokens) }
+}
+
+fn peekTok(p: Parser) -> Token {
+    match spaceRead(p.tokens) {
+        Nil => Token { kind: TEof, line: 0 },
+        Cons(t, _) => t,
+    }
+}
+
+fn peekSecondTok(p: Parser) -> Token {
+    match spaceRead(p.tokens) {
+        Nil => Token { kind: TEof, line: 0 },
+        Cons(_, rest) => match rest {
+            Nil => Token { kind: TEof, line: 0 },
+            Cons(t, _) => t,
+        },
+    }
+}
+
+fn bumpTok(p: Parser) -> Token {
+    match spaceRead(p.tokens) {
+        Nil => Token { kind: TEof, line: 0 },
+        Cons(t, rest) => {
+            spaceUpdateNormal(p.tokens, rest);
+            t
+        },
+    }
+}
+
+fn kindTag(k: TokKind) -> String {
+    match k {
+        TInt(_) => "int",
+        TFloat(_) => "float",
+        TStr(_) => "string",
+        TIdent(_) => "identifier",
+        TLParen => "(",
+        TRParen => ")",
+        TLBracket => "[",
+        TRBracket => "]",
+        TLBrace => "{",
+        TRBrace => "}",
+        TComma => ",",
+        TColon => ":",
+        TColonColon => "::",
+        TSemi => ";",
+        TDot => ".",
+        THash => "#",
+        TArrow => "->",
+        TFatArrow => "=>",
+        TPipe => "|",
+        TEquals => "=",
+        TPlus => "+",
+        TMinus => "-",
+        TStar => "*",
+        TSlash => "/",
+        TPercent => "%",
+        TBang => "!",
+        TEqEq => "==",
+        TNotEq => "!=",
+        TLt => "<",
+        TLe => "<=",
+        TGt => ">",
+        TGe => ">=",
+        TAndAnd => "&&",
+        TOrOr => "||",
+        TPlusPlus => "++",
+        TEof => "end of input",
+    }
+}
+
+fn atTag(p: Parser, tag: String) -> Bool {
+    kindTag(peekTok(p).kind) == tag
+}
+
+fn eatTag(p: Parser, tag: String) -> Bool {
+    if atTag(p, tag) {
+        bumpTok(p);
+        true
+    } else {
+        false
+    }
+}
+
+fn parseError<T>(p: Parser, msg: String) -> T {
+    error("parse error at line " ++ intToStr(peekTok(p).line) ++ ": " ++ msg)
+}
+
+fn expectTag(p: Parser, tag: String) -> Unit {
+    if atTag(p, tag) {
+        bumpTok(p);
+        ()
+    } else {
+        parseError(p, "expected `" ++ tag ++ "`, found " ++ kindTag(peekTok(p).kind))
+    }
+}
+
+fn atIdent(p: Parser, name: String) -> Bool {
+    match peekTok(p).kind {
+        TIdent(s) => s == name,
+        _ => false,
+    }
+}
+
+fn eatIdent(p: Parser, name: String) -> Bool {
+    if atIdent(p, name) {
+        bumpTok(p);
+        true
+    } else {
+        false
+    }
+}
+
+fn expectIdentWord(p: Parser, name: String) -> Unit {
+    if atIdent(p, name) {
+        bumpTok(p);
+        ()
+    } else {
+        parseError(p, "expected `" ++ name ++ "`")
+    }
+}
+
+fn isKeywordName(s: String) -> Bool {
+    s == "fn" || s == "pub" || s == "enum" || s == "struct" || s == "const"
+        || s == "let" || s == "rec" || s == "if" || s == "else" || s == "match"
+        || s == "true" || s == "false" || s == "requires" || s == "ensures"
+        || s == "type"
+}
+
+fn isUpperName(s: String) -> Bool {
+    if strLength(s) == 0 {
+        false
+    } else {
+        let n = charCode(strSlice(s, 0, 1));
+        n >= 65 && n <= 90
+    }
+}
+
+fn isLowerName(s: String) -> Bool {
+    if strLength(s) == 0 {
+        false
+    } else {
+        let n = charCode(strSlice(s, 0, 1));
+        (n >= 97 && n <= 122) || n == 95
+    }
+}
+
+fn expectName(p: Parser) -> String {
+    match peekTok(p).kind {
+        TIdent(s) => {
+            if isKeywordName(s) {
+                parseError(p, "unexpected keyword `" ++ s ++ "`")
+            } else {
+                bumpTok(p);
+                s
+            }
+        },
+        _ => parseError(p, "expected identifier"),
+    }
+}
+
+fn expectUpperName(p: Parser) -> String {
+    match peekTok(p).kind {
+        TIdent(s) => {
+            if isUpperName(s) {
+                bumpTok(p);
+                s
+            } else {
+                parseError(p, "expected uppercase name, found `" ++ s ++ "`")
+            }
+        },
+        _ => parseError(p, "expected uppercase name"),
+    }
+}
+
+fn parseType(p: Parser) -> TypeExpr {
+    let t = parseAtomType(p);
+    if atTag(p, "->") {
+        bumpTok(p);
+        let ret = parseType(p);
+        TyFun(t, ret)
+    } else {
+        t
+    }
+}
+
+fn parseTypeList(p: Parser, close: String) -> List<TypeExpr> {
+    if atTag(p, close) {
+        Nil
+    } else {
+        let first = parseType(p);
+        parseTypeListRest(p, close, first)
+    }
+}
+
+fn parseTypeListRest(p: Parser, close: String, first: TypeExpr) -> List<TypeExpr> {
+    if atTag(p, ",") {
+        bumpTok(p);
+        if atTag(p, close) {
+            [first]
+        } else {
+            let next = parseType(p);
+            Cons(first, parseTypeListRest(p, close, next))
+        }
+    } else {
+        [first]
+    }
+}
+
+fn parseTypeArgs(p: Parser) -> List<TypeExpr> {
+    if atTag(p, ">") {
+        Nil
+    } else {
+        let first = parseType(p);
+        parseTypeArgsRest(p, first)
+    }
+}
+
+fn parseTypeArgsRest(p: Parser, first: TypeExpr) -> List<TypeExpr> {
+    if atTag(p, ",") {
+        bumpTok(p);
+        if atTag(p, ">") {
+            [first]
+        } else {
+            let next = parseType(p);
+            Cons(first, parseTypeArgsRest(p, next))
+        }
+    } else {
+        [first]
+    }
+}
+
+fn parseAtomType(p: Parser) -> TypeExpr {
+    match peekTok(p).kind {
+        TIdent(name) => {
+            if name == "fn" {
+                bumpTok(p);
+                expectTag(p, "(");
+                let args = parseTypeList(p, ")");
+                expectTag(p, ")");
+                let ret = if atTag(p, "->") {
+                    bumpTok(p);
+                    parseType(p)
+                } else {
+                    TyUnit
+                };
+                if length(args) == 0 {
+                    TyFun(TyUnit, ret)
+                } else {
+                    foldr(|arg: TypeExpr, acc: TypeExpr| TyFun(arg, acc), ret, args)
+                }
+            } else if isKeywordName(name) {
+                parseError(p, "unexpected keyword `" ++ name ++ "` in type")
+            } else {
+                bumpTok(p);
+                let args = if atTag(p, "<") {
+                    bumpTok(p);
+                    let xs = parseTypeArgs(p);
+                    expectTag(p, ">");
+                    xs
+                } else {
+                    Nil
+                };
+                TyName(name, args)
+            }
+        },
+        TLParen => {
+            bumpTok(p);
+            if atTag(p, ")") {
+                bumpTok(p);
+                TyUnit
+            } else {
+                let first = parseType(p);
+                if atTag(p, ",") {
+                    let elems = parseTypeListRest(p, ")", first);
+                    expectTag(p, ")");
+                    TyTuple(elems)
+                } else {
+                    expectTag(p, ")");
+                    first
+                }
+            }
+        },
+        _ => parseError(p, "expected a type"),
+    }
+}
+
+fn parseGenerics(p: Parser) -> List<String> {
+    if atTag(p, "<") {
+        bumpTok(p);
+        if atTag(p, ">") {
+            bumpTok(p);
+            Nil
+        } else {
+            let first = parseGenericName(p);
+            parseGenericsRest(p, first)
+        }
+    } else {
+        Nil
+    }
+}
+
+fn parseGenericName(p: Parser) -> String {
+    match peekTok(p).kind {
+        TIdent(s) => {
+            bumpTok(p);
+            s
+        },
+        _ => parseError(p, "expected type parameter"),
+    }
+}
+
+fn parseGenericsRest(p: Parser, first: String) -> List<String> {
+    if atTag(p, ",") {
+        bumpTok(p);
+        if atTag(p, ">") {
+            bumpTok(p);
+            [first]
+        } else {
+            let next = parseGenericName(p);
+            Cons(first, parseGenericsRest(p, next))
+        }
+    } else {
+        expectTag(p, ">");
+        [first]
+    }
+}
+
+fn skipAttributes(p: Parser) -> Unit {
+    whileLoop(
+        || atTag(p, "#"),
+        || {
+            bumpTok(p);
+            expectTag(p, "[");
+            let depth = spaceNew(1);
+            whileLoop(
+                || spaceRead(depth) > 0,
+                || {
+                    if atTag(p, "end of input") {
+                        error("unterminated attribute")
+                    } else if atTag(p, "[") {
+                        spaceUpdateNormal(depth, spaceRead(depth) + 1);
+                        bumpTok(p);
+                        ()
+                    } else if atTag(p, "]") {
+                        spaceUpdateNormal(depth, spaceRead(depth) - 1);
+                        bumpTok(p);
+                        ()
+                    } else {
+                        bumpTok(p);
+                        ()
+                    }
+                }
+            )
+        }
+    )
+}
+
+fn parsePath(p: Parser) -> String {
+    match peekTok(p).kind {
+        TIdent(name) => {
+            bumpTok(p);
+            let path = spaceNew(name);
+            whileLoop(
+                || atTag(p, "::"),
+                || {
+                    bumpTok(p);
+                    let seg = expectName(p);
+                    spaceUpdateNormal(path, spaceRead(path) ++ "::" ++ seg)
+                }
+            );
+            spaceRead(path)
+        },
+        _ => parseError(p, "expected identifier"),
+    }
+}
+
+fn parsePatternList(p: Parser, close: String) -> List<Pattern> {
+    if atTag(p, close) {
+        Nil
+    } else {
+        let first = parsePattern(p);
+        parsePatternListRest(p, close, first)
+    }
+}
+
+fn parsePatternListRest(p: Parser, close: String, first: Pattern) -> List<Pattern> {
+    if atTag(p, ",") {
+        bumpTok(p);
+        if atTag(p, close) {
+            [first]
+        } else {
+            let next = parsePattern(p);
+            Cons(first, parsePatternListRest(p, close, next))
+        }
+    } else {
+        [first]
+    }
+}
+
+fn parsePattern(p: Parser) -> Pattern {
+    match peekTok(p).kind {
+        TInt(n) => {
+            bumpTok(p);
+            PInt(n)
+        },
+        TFloat(n) => {
+            bumpTok(p);
+            PFloat(n)
+        },
+        TStr(s) => {
+            bumpTok(p);
+            PStr(s)
+        },
+        TMinus => {
+            bumpTok(p);
+            match peekTok(p).kind {
+                TInt(n) => {
+                    bumpTok(p);
+                    PInt(-n)
+                },
+                TFloat(n) => {
+                    bumpTok(p);
+                    PFloat(-n)
+                },
+                _ => parseError(p, "expected numeric literal after `-` in pattern"),
+            }
+        },
+        TIdent(name) => {
+            if name == "true" {
+                bumpTok(p);
+                PBool(true)
+            } else if name == "false" {
+                bumpTok(p);
+                PBool(false)
+            } else if name == "_" {
+                bumpTok(p);
+                PWild
+            } else if isKeywordName(name) {
+                parseError(p, "unexpected keyword `" ++ name ++ "` in pattern")
+            } else {
+                let path = parsePath(p);
+                if isUpperName(path) {
+                    let args = if atTag(p, "(") {
+                        bumpTok(p);
+                        let ps = parsePatternList(p, ")");
+                        expectTag(p, ")");
+                        ps
+                    } else {
+                        Nil
+                    };
+                    PCtor(path, args)
+                } else {
+                    PVar(path)
+                }
+            }
+        },
+        TLParen => {
+            bumpTok(p);
+            if atTag(p, ")") {
+                bumpTok(p);
+                PUnit
+            } else {
+                let first = parsePattern(p);
+                if atTag(p, ",") {
+                    let elems = parsePatternListRest(p, ")", first);
+                    expectTag(p, ")");
+                    PTuple(elems)
+                } else {
+                    expectTag(p, ")");
+                    first
+                }
+            }
+        },
+        TLBracket => {
+            bumpTok(p);
+            if atTag(p, "]") {
+                bumpTok(p);
+                PCtor("List::Nil", Nil)
+            } else {
+                let elems = parsePatternList(p, "]");
+                expectTag(p, "]");
+                foldr(
+                    |elem: Pattern, acc: Pattern| PCtor("List::Cons", [elem, acc]),
+                    PCtor("List::Nil", Nil),
+                    elems
+                )
+            }
+        },
+        _ => parseError(p, "expected pattern"),
+    }
+}
+
+fn parseExprList(p: Parser, close: String) -> List<Expr> {
+    if atTag(p, close) {
+        Nil
+    } else {
+        let first = parseExpr(p);
+        parseExprListRest(p, close, first)
+    }
+}
+
+fn parseExprListRest(p: Parser, close: String, first: Expr) -> List<Expr> {
+    if atTag(p, ",") {
+        bumpTok(p);
+        if atTag(p, close) {
+            [first]
+        } else {
+            let next = parseExpr(p);
+            Cons(first, parseExprListRest(p, close, next))
+        }
+    } else {
+        [first]
+    }
+}
+
+fn peekBinOp(p: Parser) -> Option<(BinOp, Int)> {
+    match peekTok(p).kind {
+        TOrOr => Some((BOr, 1)),
+        TAndAnd => Some((BAnd, 2)),
+        TEqEq => Some((BEq, 3)),
+        TNotEq => Some((BNe, 3)),
+        TLt => Some((BLt, 3)),
+        TLe => Some((BLe, 3)),
+        TGt => Some((BGt, 3)),
+        TGe => Some((BGe, 3)),
+        TPlusPlus => Some((BConcat, 4)),
+        TPlus => Some((BAdd, 5)),
+        TMinus => Some((BSub, 5)),
+        TStar => Some((BMul, 6)),
+        TSlash => Some((BDiv, 6)),
+        TPercent => Some((BMod, 6)),
+        _ => None,
+    }
+}
+
+fn parseExpr(p: Parser) -> Expr {
+    parseBin(p, 1)
+}
+
+fn parseBin(p: Parser, minPrec: Int) -> Expr {
+    let left = spaceNew(parseUnary(p));
+    let keepGoing = spaceNew(true);
+    whileLoop(
+        || spaceRead(keepGoing),
+        || {
+            match peekBinOp(p) {
+                None => spaceUpdateNormal(keepGoing, false),
+                Some((op, prec)) => {
+                    if prec < minPrec {
+                        spaceUpdateNormal(keepGoing, false)
+                    } else {
+                        bumpTok(p);
+                        let right = parseBin(p, prec + 1);
+                        spaceUpdateNormal(left, EBin(op, spaceRead(left), right))
+                    }
+                },
+            }
+        }
+    );
+    spaceRead(left)
+}
+
+fn parseUnary(p: Parser) -> Expr {
+    if atTag(p, "-") {
+        bumpTok(p);
+        ENeg(parseUnary(p))
+    } else if atTag(p, "!") {
+        bumpTok(p);
+        ENot(parseUnary(p))
+    } else {
+        parsePostfix(p)
+    }
+}
+
+fn parsePostfix(p: Parser) -> Expr {
+    let expr = spaceNew(parsePrimary(p));
+    let keepGoing = spaceNew(true);
+    whileLoop(
+        || spaceRead(keepGoing),
+        || {
+            if atTag(p, "(") {
+                bumpTok(p);
+                let args = parseExprList(p, ")");
+                expectTag(p, ")");
+                let finalArgs = if length(args) == 0 { [EUnit] } else { args };
+                spaceUpdateNormal(expr, ECall(spaceRead(expr), finalArgs))
+            } else if atTag(p, ".") {
+                bumpTok(p);
+                match peekTok(p).kind {
+                    TIdent(field) => {
+                        bumpTok(p);
+                        spaceUpdateNormal(expr, EField(spaceRead(expr), FName(field)))
+                    },
+                    TInt(n) => {
+                        bumpTok(p);
+                        spaceUpdateNormal(expr, EField(spaceRead(expr), FIndex(n)))
+                    },
+                    _ => parseError(p, "expected field name or tuple index after `.`"),
+                }
+            } else {
+                spaceUpdateNormal(keepGoing, false)
+            }
+        }
+    );
+    spaceRead(expr)
+}
+
+fn parseLambda(p: Parser) -> Expr {
+    expectTag(p, "|");
+    let params = spaceNew(Nil);
+    whileLoop(
+        || !atTag(p, "|") && !atTag(p, "end of input"),
+        || {
+            let pat = parsePattern(p);
+            let annotated = if atTag(p, ":") {
+                bumpTok(p);
+                let ty = parseType(p);
+                PAnnot(pat, ty)
+            } else {
+                pat
+            };
+            spaceUpdateNormal(params, Cons(annotated, spaceRead(params)));
+            if atTag(p, ",") {
+                bumpTok(p);
+                ()
+            } else {
+                ()
+            }
+        }
+    );
+    expectTag(p, "|");
+    let ps = reverse(spaceRead(params));
+    if length(ps) == 0 {
+        error("lambda needs at least one parameter")
+    } else {
+        ()
+    };
+    let body = parseExpr(p);
+    foldr(|param: Pattern, acc: Expr| ELambda(param, acc), body, ps)
+}
+
+fn parseIf(p: Parser) -> Expr {
+    expectIdentWord(p, "if");
+    let cond = parseExpr(p);
+    let thenBranch = parseBlockExpr(p);
+    expectIdentWord(p, "else");
+    let elseBranch = if atIdent(p, "if") {
+        parseIf(p)
+    } else {
+        parseBlockExpr(p)
+    };
+    EIf(cond, thenBranch, elseBranch)
+}
+
+fn parseMatch(p: Parser) -> Expr {
+    expectIdentWord(p, "match");
+    let scrut = parseExpr(p);
+    expectTag(p, "{");
+    let arms = spaceNew(Nil);
+    whileLoop(
+        || !atTag(p, "}") && !atTag(p, "end of input"),
+        || {
+            let pat = parsePattern(p);
+            expectTag(p, "=>");
+            let body = parseExpr(p);
+            spaceUpdateNormal(arms, Cons(MatchArm { pat: pat, body: body }, spaceRead(arms)));
+            if atTag(p, ",") {
+                bumpTok(p);
+                ()
+            } else {
+                ()
+            }
+        }
+    );
+    expectTag(p, "}");
+    let as = reverse(spaceRead(arms));
+    if length(as) == 0 {
+        error("match expression needs at least one arm")
+    } else {
+        ()
+    };
+    EMatch(scrut, as)
+}
+
+fn parseBlockExpr(p: Parser) -> Expr {
+    expectTag(p, "{");
+    let stmts = spaceNew(Nil);
+    let tail: Space<Option<Expr>> = spaceNew(None);
+    let done = spaceNew(false);
+    whileLoop(
+        || !spaceRead(done),
+        || {
+            if atTag(p, "}") {
+                bumpTok(p);
+                spaceUpdateNormal(done, true)
+            } else if atTag(p, "end of input") {
+                error("unterminated block")
+            } else if atIdent(p, "let") {
+                bumpTok(p);
+                let isRec = eatIdent(p, "rec");
+                let pat = parsePattern(p);
+                if atTag(p, ":") {
+                    bumpTok(p);
+                    parseType(p);
+                    ()
+                } else {
+                    ()
+                };
+                expectTag(p, "=");
+                let value = parseExpr(p);
+                expectTag(p, ";");
+                spaceUpdateNormal(stmts, Cons(SLet(pat, value, isRec), spaceRead(stmts)))
+            } else {
+                let e = parseExpr(p);
+                if atTag(p, ";") {
+                    bumpTok(p);
+                    spaceUpdateNormal(stmts, Cons(SExpr(e), spaceRead(stmts)))
+                } else if atTag(p, "}") {
+                    bumpTok(p);
+                    spaceUpdateNormal(tail, Some(e));
+                    spaceUpdateNormal(done, true)
+                } else {
+                    parseError(p, "expected `;` or `}` in block")
+                }
+            }
+        }
+    );
+    EBlock(reverse(spaceRead(stmts)), spaceRead(tail))
+}
+
+fn looksLikeRecordLiteral(p: Parser) -> Bool {
+    let second = peekSecondTok(p);
+    match second.kind {
+        TRBrace => true,
+        TIdent(name) => isLowerName(name),
+        _ => false,
+    }
+}
+
+fn parseRecordFields(p: Parser) -> List<(String, Expr)> {
+    expectTag(p, "{");
+    let fields = spaceNew(Nil);
+    whileLoop(
+        || !atTag(p, "}") && !atTag(p, "end of input"),
+        || {
+            let name = expectName(p);
+            let value = if atTag(p, ":") {
+                bumpTok(p);
+                parseExpr(p)
+            } else {
+                EVar(name)
+            };
+            spaceUpdateNormal(fields, Cons((name, value), spaceRead(fields)));
+            if atTag(p, ",") {
+                bumpTok(p);
+                ()
+            } else {
+                ()
+            }
+        }
+    );
+    expectTag(p, "}");
+    reverse(spaceRead(fields))
+}
+
+fn parsePrimary(p: Parser) -> Expr {
+    match peekTok(p).kind {
+        TInt(n) => {
+            bumpTok(p);
+            EInt(n)
+        },
+        TFloat(n) => {
+            bumpTok(p);
+            EFloat(n)
+        },
+        TStr(s) => {
+            bumpTok(p);
+            EStr(s)
+        },
+        TLBrace => parseBlockExpr(p),
+        TPipe => parseLambda(p),
+        TOrOr => {
+            bumpTok(p);
+            let body = parseExpr(p);
+            ELambda(PUnit, body)
+        },
+        TIdent(name) => {
+            if name == "true" {
+                bumpTok(p);
+                EBool(true)
+            } else if name == "false" {
+                bumpTok(p);
+                EBool(false)
+            } else if name == "if" {
+                parseIf(p)
+            } else if name == "match" {
+                parseMatch(p)
+            } else if isKeywordName(name) {
+                parseError(p, "unexpected keyword `" ++ name ++ "` in expression")
+            } else {
+                let path = parsePath(p);
+                if atTag(p, "{") && isUpperName(path) && looksLikeRecordLiteral(p) {
+                    let fields = parseRecordFields(p);
+                    ERecord(path, fields)
+                } else {
+                    EVar(path)
+                }
+            }
+        },
+        TLParen => {
+            bumpTok(p);
+            if atTag(p, ")") {
+                bumpTok(p);
+                EUnit
+            } else {
+                let first = parseExpr(p);
+                if atTag(p, ":") {
+                    bumpTok(p);
+                    let ty = parseType(p);
+                    expectTag(p, ")");
+                    EAnnot(first, ty)
+                } else if atTag(p, ",") {
+                    let elems = parseExprListRest(p, ")", first);
+                    expectTag(p, ")");
+                    ETuple(elems)
+                } else {
+                    expectTag(p, ")");
+                    first
+                }
+            }
+        },
+        TLBracket => {
+            bumpTok(p);
+            if atTag(p, "]") {
+                bumpTok(p);
+                EVar("List::Nil")
+            } else {
+                let elems = parseExprList(p, "]");
+                expectTag(p, "]");
+                foldr(
+                    |elem: Expr, acc: Expr| ECall(EVar("List::Cons"), [elem, acc]),
+                    EVar("List::Nil"),
+                    elems
+                )
+            }
+        },
+        _ => parseError(p, "expected expression"),
+    }
+}
+
+fn parseDecl(p: Parser) -> Decl {
+    if atIdent(p, "fn") {
+        DFn(parseFn(p))
+    } else if atIdent(p, "enum") {
+        DEnum(parseEnum(p))
+    } else if atIdent(p, "struct") {
+        DStruct(parseStruct(p))
+    } else if atIdent(p, "const") {
+        DConst(parseConst(p))
+    } else {
+        parseError(p, "expected a declaration")
+    }
+}
+
+fn parseEnum(p: Parser) -> EnumDecl {
+    expectIdentWord(p, "enum");
+    let name = expectUpperName(p);
+    let params = parseGenerics(p);
+    expectTag(p, "{");
+    let variants = spaceNew(Nil);
+    whileLoop(
+        || !atTag(p, "}") && !atTag(p, "end of input"),
+        || {
+            let vname = expectUpperName(p);
+            let fields = if atTag(p, "(") {
+                bumpTok(p);
+                let fs = parseTypeList(p, ")");
+                expectTag(p, ")");
+                fs
+            } else {
+                Nil
+            };
+            spaceUpdateNormal(
+                variants,
+                Cons(VariantDecl { name: vname, fields: fields }, spaceRead(variants))
+            );
+            if atTag(p, ",") {
+                bumpTok(p);
+                ()
+            } else {
+                ()
+            }
+        }
+    );
+    expectTag(p, "}");
+    let vs = reverse(spaceRead(variants));
+    if length(vs) == 0 {
+        error("enum needs at least one variant")
+    } else {
+        ()
+    };
+    EnumDecl { name: name, params: params, variants: vs }
+}
+
+fn parseStruct(p: Parser) -> StructDecl {
+    expectIdentWord(p, "struct");
+    let name = expectUpperName(p);
+    let params = parseGenerics(p);
+    expectTag(p, "{");
+    let fields = spaceNew(Nil);
+    whileLoop(
+        || !atTag(p, "}") && !atTag(p, "end of input"),
+        || {
+            let fname = expectName(p);
+            expectTag(p, ":");
+            let ty = parseType(p);
+            spaceUpdateNormal(fields, Cons(FieldDecl { name: fname, ty: ty }, spaceRead(fields)));
+            if atTag(p, ",") {
+                bumpTok(p);
+                ()
+            } else {
+                ()
+            }
+        }
+    );
+    expectTag(p, "}");
+    StructDecl { name: name, params: params, fields: reverse(spaceRead(fields)) }
+}
+
+fn parseFn(p: Parser) -> FnDecl {
+    expectIdentWord(p, "fn");
+    let name = expectName(p);
+    parseGenerics(p);
+    expectTag(p, "(");
+    let params = spaceNew(Nil);
+    whileLoop(
+        || !atTag(p, ")") && !atTag(p, "end of input"),
+        || {
+            let pat = parsePattern(p);
+            expectTag(p, ":");
+            let ty = parseType(p);
+            spaceUpdateNormal(params, Cons(Param { pat: pat, ty: ty }, spaceRead(params)));
+            if atTag(p, ",") {
+                bumpTok(p);
+                ()
+            } else {
+                ()
+            }
+        }
+    );
+    expectTag(p, ")");
+    let ret = if atTag(p, "->") {
+        bumpTok(p);
+        parseType(p)
+    } else {
+        TyUnit
+    };
+    let reqs = spaceNew(Nil);
+    let enss = spaceNew(Nil);
+    whileLoop(
+        || atIdent(p, "requires") || atIdent(p, "ensures"),
+        || {
+            if atIdent(p, "requires") {
+                bumpTok(p);
+                expectTag(p, "{");
+                let e = parseExpr(p);
+                expectTag(p, "}");
+                spaceUpdateNormal(reqs, Cons(e, spaceRead(reqs)))
+            } else {
+                bumpTok(p);
+                expectTag(p, "{");
+                let e = parseExpr(p);
+                expectTag(p, "}");
+                spaceUpdateNormal(enss, Cons(e, spaceRead(enss)))
+            }
+        }
+    );
+    let body = parseBlockExpr(p);
+    FnDecl {
+        name: name,
+        params: reverse(spaceRead(params)),
+        ret: ret,
+        reqs: reverse(spaceRead(reqs)),
+        enss: reverse(spaceRead(enss)),
+        body: body,
+    }
+}
+
+fn parseConst(p: Parser) -> ConstDecl {
+    expectIdentWord(p, "const");
+    let name = expectName(p);
+    expectTag(p, ":");
+    let ty = parseType(p);
+    expectTag(p, "=");
+    let value = parseExpr(p);
+    expectTag(p, ";");
+    ConstDecl { name: name, ty: ty, value: value }
+}
+
+fn parseProgram(source: String) -> Program {
+    let toks = lexAll(source);
+    let p = parserNew(toks);
+    let decls = spaceNew(Nil);
+    whileLoop(
+        || !atTag(p, "end of input"),
+        || {
+            skipAttributes(p);
+            eatIdent(p, "pub");
+            let d = parseDecl(p);
+            spaceUpdateNormal(decls, Cons(d, spaceRead(decls)))
+        }
+    );
+    Program { decls: reverseList(spaceRead(decls)) }
+}
+
+// --- Runtime values and environment ----------------------------------------
+
+fn lookupList(name: String, env: List<(String, Value)>) -> Option<Value> {
+    match env {
+        Nil => None,
+        Cons((n, v), rest) => if n == name { Some(v) } else { lookupList(name, rest) },
+    }
+}
+
+fn globalLookup(ctx: Ctx, name: String) -> Option<Value> {
+    lookupList(name, spaceRead(ctx.globals))
+}
+
+fn globalDefine(ctx: Ctx, name: String, value: Value) -> Unit {
+    spaceUpdateNormal(ctx.globals, Cons((name, value), spaceRead(ctx.globals)))
+}
+
+fn findStructFields(structs: List<(String, List<String>)>, name: String) -> Option<List<String>> {
+    match structs {
+        Nil => None,
+        Cons((n, fields), rest) => if n == name {
+            Some(fields)
+        } else {
+            findStructFields(rest, name)
+        },
+    }
+}
+
+fn findCtorCanonical(ctors: List<(String, String)>, short: String) -> Option<String> {
+    match ctors {
+        Nil => None,
+        Cons((s, c), rest) => if s == short {
+            Some(c)
+        } else {
+            findCtorCanonical(rest, short)
+        },
+    }
+}
+
+fn canonicalCtor(ctx: Ctx, name: String) -> String {
+    match findCtorCanonical(spaceRead(ctx.ctors), name) {
+        Some(c) => c,
+        None => name,
+    }
+}
+
+fn findField(fields: List<(String, Value)>, name: String) -> Option<Value> {
+    match fields {
+        Nil => None,
+        Cons((n, v), rest) => if n == name { Some(v) } else { findField(rest, name) },
+    }
+}
+
+fn argOf(args: List<Value>, i: Int) -> Value {
+    match listGet(args, i) {
+        Some(v) => v,
+        None => error("internal: missing builtin argument"),
+    }
+}
+
+fn asStr(v: Value) -> String {
+    match v {
+        VStr(s) => s,
+        _ => error("expected String"),
+    }
+}
+
+fn asInt(v: Value) -> Int {
+    match v {
+        VInt(n) => n,
+        _ => error("expected Int"),
+    }
+}
+
+fn asFloat(v: Value) -> Float {
+    match v {
+        VFloat(f) => f,
+        _ => error("expected Float"),
+    }
+}
+
+fn asBool(v: Value) -> Bool {
+    match v {
+        VBool(b) => b,
+        _ => error("expected Bool"),
+    }
+}
+
+fn asSpace(v: Value) -> Space<Value> {
+    match v {
+        VSpace(sp) => sp,
+        _ => error("expected Space"),
+    }
+}
+
+fn asMapped(v: Value) -> Mapped {
+    match v {
+        VMapped(m) => m,
+        _ => error("expected Mapped"),
+    }
+}
+
+fn listToValues(v: Value) -> List<Value> {
+    match v {
+        VData(name, fields) => {
+            if name == "List::Nil" {
+                Nil
+            } else if name == "List::Cons" {
+                match listGet(fields, 0) {
+                    Some(h) => match listGet(fields, 1) {
+                        Some(t) => Cons(h, listToValues(t)),
+                        None => error("malformed List::Cons"),
+                    },
+                    None => error("malformed List::Cons"),
+                }
+            } else {
+                error("expected List, found " ++ name)
+            }
+        },
+        _ => error("expected List"),
+    }
+}
+
+fn stringsToTargetList(xs: List<String>) -> Value {
+    foldr(
+        |s: String, acc: Value| VData("List::Cons", [VStr(s), acc]),
+        VData("List::Nil", Nil),
+        xs
+    )
+}
+
+fn floatsToTargetList(xs: List<Float>) -> Value {
+    foldr(
+        |f: Float, acc: Value| VData("List::Cons", [VFloat(f), acc]),
+        VData("List::Nil", Nil),
+        xs
+    )
+}
+
+fn listToStrings(v: Value) -> List<String> {
+    map(|x: Value| asStr(x), listToValues(v))
+}
+
+fn listToInts(v: Value) -> List<Int> {
+    map(|x: Value| asInt(x), listToValues(v))
+}
+
+// --- Value formatting ------------------------------------------------------
+
+fn escapeChars(cs: List<String>, acc: String) -> String {
+    match cs {
+        Nil => acc,
+        Cons(c, rest) => {
+            let piece = if c == "\"" { "\\\"" }
+                else if c == "\\" { "\\\\" }
+                else if c == "\n" { "\\n" }
+                else if c == "\t" { "\\t" }
+                else if c == "\r" { "\\r" }
+                else { c };
+            escapeChars(rest, acc ++ piece)
+        },
+    }
+}
+
+fn shortCtorName(s: String) -> String {
+    let n = strLength(s);
+    let i = spaceNew(0);
+    let last = spaceNew(0);
+    whileLoop(
+        || spaceRead(i) + 1 < n,
+        || {
+            if strAt(s, spaceRead(i)) == ":" && strAt(s, spaceRead(i) + 1) == ":" {
+                spaceUpdateNormal(last, spaceRead(i) + 2)
+            } else {
+                ()
+            };
+            spaceUpdateNormal(i, spaceRead(i) + 1)
+        }
+    );
+    strSlice(s, spaceRead(last), n)
+}
+
+fn joinValues(vs: List<Value>, quote: Bool, sep: String) -> String {
+    match vs {
+        Nil => "",
+        Cons(v, rest) => match rest {
+            Nil => showValue(v, quote),
+            _ => showValue(v, quote) ++ sep ++ joinValues(rest, quote, sep),
+        },
+    }
+}
+
+fn joinFields(fields: List<(String, Value)>) -> String {
+    match fields {
+        Nil => "",
+        Cons((n, v), rest) => match rest {
+            Nil => n ++ ": " ++ showValue(v, true),
+            _ => n ++ ": " ++ showValue(v, true) ++ ", " ++ joinFields(rest),
+        },
+    }
+}
+
+fn showListTail(head: Value, tail: Value) -> String {
+    match tail {
+        VData(n, fs) => {
+            if n == "List::Nil" && length(fs) == 0 {
+                showValue(head, true)
+            } else if n == "List::Cons" && length(fs) == 2 {
+                match listGet(fs, 0) {
+                    Some(h2) => match listGet(fs, 1) {
+                        Some(t2) => showValue(head, true) ++ ", " ++ showListTail(h2, t2),
+                        None => showValue(head, true),
+                    },
+                    None => showValue(head, true),
+                }
+            } else {
+                showValue(head, true) ++ " | " ++ showValue(tail, true)
+            }
+        },
+        _ => showValue(head, true) ++ " | " ++ showValue(tail, true),
+    }
+}
+
+fn showData(name: String, fields: List<Value>) -> String {
+    if name == "List::Nil" && length(fields) == 0 {
+        "[]"
+    } else if name == "List::Cons" && length(fields) == 2 {
+        match listGet(fields, 0) {
+            Some(h) => match listGet(fields, 1) {
+                Some(t) => "[" ++ showListTail(h, t) ++ "]",
+                None => "<list>",
+            },
+            None => "<list>",
+        }
+    } else if length(fields) == 0 {
+        shortCtorName(name)
+    } else {
+        shortCtorName(name) ++ "(" ++ joinValues(fields, true, ", ") ++ ")"
+    }
+}
+
+fn showValue(v: Value, quote: Bool) -> String {
+    match v {
+        VInt(n) => intToStr(n),
+        VFloat(f) => floatToStr(f),
+        VBool(b) => if b { "true" } else { "false" },
+        VStr(s) => if quote { "\"" ++ escapeChars(strChars(s), "") ++ "\"" } else { s },
+        VUnit => "()",
+        VTuple(vs) => "(" ++ joinValues(vs, true, ", ") ++ ")",
+        VData(name, fields) => showData(name, fields),
+        VRecord(name, fields) => if length(fields) == 0 {
+            name ++ " {}"
+        } else {
+            name ++ " { " ++ joinFields(fields) ++ " }"
+        },
+        VSpace(_) => "Space",
+        VCell(_) => "<cell>",
+        VMapped(_) => "<mapped>",
+        VClosure(_, _, _) => "<function>",
+        VFn(f, _) => "<fn " ++ f.name ++ ">",
+        VBuiltin(name, _) => "<builtin " ++ name ++ ">",
+        VCtor(name, _, _) => "<ctor " ++ name ++ ">",
+    }
+}
+
+fn valueEqualList(xs: List<Value>, ys: List<Value>) -> Bool {
+    match xs {
+        Nil => match ys { Nil => true, _ => false },
+        Cons(x, xrest) => match ys {
+            Nil => false,
+            Cons(y, yrest) => valueEqual(x, y) && valueEqualList(xrest, yrest),
+        },
+    }
+}
+
+fn valueEqualFields(xs: List<(String, Value)>, ys: List<(String, Value)>) -> Bool {
+    match xs {
+        Nil => match ys { Nil => true, _ => false },
+        Cons((n1, v1), xrest) => match ys {
+            Nil => false,
+            Cons((n2, v2), yrest) => n1 == n2 && valueEqual(v1, v2) && valueEqualFields(xrest, yrest),
+        },
+    }
+}
+
+fn valueEqual(a: Value, b: Value) -> Bool {
+    match a {
+        VInt(x) => match b { VInt(y) => x == y, _ => false },
+        VFloat(x) => match b { VFloat(y) => x == y, _ => false },
+        VBool(x) => match b { VBool(y) => x == y, _ => false },
+        VStr(x) => match b { VStr(y) => x == y, _ => false },
+        VUnit => match b { VUnit => true, _ => false },
+        VTuple(xs) => match b { VTuple(ys) => valueEqualList(xs, ys), _ => false },
+        VData(n1, f1) => match b { VData(n2, f2) => n1 == n2 && valueEqualList(f1, f2), _ => false },
+        VRecord(n1, f1) => match b { VRecord(n2, f2) => n1 == n2 && valueEqualFields(f1, f2), _ => false },
+        _ => false,
+    }
+}
+
+// --- Declaration installation ----------------------------------------------
+
+fn installEnumVariants(ctx: Ctx, enumName: String, vs: List<VariantDecl>) -> Unit {
+    match vs {
+        Nil => (),
+        Cons(v, rest) => {
+            let canonical = enumName ++ "::" ++ v.name;
+            let arity = length(v.fields);
+            let value = if arity == 0 { VData(canonical, Nil) } else { VCtor(canonical, arity, Nil) };
+            globalDefine(ctx, canonical, value);
+            match findCtorCanonical(spaceRead(ctx.ctors), v.name) {
+                None => {
+                    spaceUpdateNormal(ctx.ctors, Cons((v.name, canonical), spaceRead(ctx.ctors)));
+                    globalDefine(ctx, v.name, value)
+                },
+                Some(_) => (),
+            };
+            installEnumVariants(ctx, enumName, rest)
+        },
+    }
+}
+
+fn installEnum(ctx: Ctx, e: EnumDecl) -> Unit {
+    installEnumVariants(ctx, e.name, e.variants)
+}
+
+fn installStruct(ctx: Ctx, s: StructDecl) -> Unit {
+    let names = map(|f: FieldDecl| f.name, s.fields);
+    spaceUpdateNormal(ctx.structs, Cons((s.name, names), spaceRead(ctx.structs)))
+}
+
+fn installTypes(ctx: Ctx, decls: List<Decl>) -> Unit {
+    match decls {
+        Nil => (),
+        Cons(d, rest) => {
+            match d {
+                DEnum(e) => installEnum(ctx, e),
+                DStruct(s) => installStruct(ctx, s),
+                _ => (),
+            };
+            installTypes(ctx, rest)
+        },
+    }
+}
+
+fn installFns(ctx: Ctx, decls: List<Decl>) -> Unit {
+    match decls {
+        Nil => (),
+        Cons(d, rest) => {
+            match d {
+                DFn(f) => globalDefine(ctx, f.name, VFn(f, Nil)),
+                _ => (),
+            };
+            installFns(ctx, rest)
+        },
+    }
+}
+
+fn installConsts(ctx: Ctx, decls: List<Decl>) -> Unit {
+    match decls {
+        Nil => (),
+        Cons(d, rest) => {
+            match d {
+                DConst(c) => {
+                    let v = evalExpr(ctx, c.value, Nil);
+                    globalDefine(ctx, c.name, v)
+                },
+                _ => (),
+            };
+            installConsts(ctx, rest)
+        },
+    }
+}
+
+fn installDecls(ctx: Ctx, decls: List<Decl>) -> Unit {
+    installTypes(ctx, decls);
+    installFns(ctx, decls);
+    installConsts(ctx, decls)
+}
+
+// --- Evaluator -------------------------------------------------------------
+
+fn matchPatternList(
+    ctx: Ctx,
+    ps: List<Pattern>,
+    vs: List<Value>,
+) -> Option<List<(String, Value)>> {
+    match ps {
+        Nil => match vs { Nil => Some(Nil), _ => None },
+        Cons(p, prest) => match vs {
+            Nil => None,
+            Cons(v, vrest) => match matchPattern(ctx, p, v) {
+                None => None,
+                Some(bs1) => match matchPatternList(ctx, prest, vrest) {
+                    None => None,
+                    Some(bs2) => Some(append(bs1, bs2)),
+                },
+            },
+        },
+    }
+}
+
+fn matchPattern(ctx: Ctx, pat: Pattern, v: Value) -> Option<List<(String, Value)>> {
+    match pat {
+        PWild => Some(Nil),
+        PVar(name) => Some([(name, v)]),
+        PInt(n) => match v {
+            VInt(m) => if n == m { Some(Nil) } else { None },
+            _ => None,
+        },
+        PFloat(n) => match v {
+            VFloat(m) => if n == m { Some(Nil) } else { None },
+            _ => None,
+        },
+        PBool(b) => match v {
+            VBool(c) => if b == c { Some(Nil) } else { None },
+            _ => None,
+        },
+        PStr(s) => match v {
+            VStr(t) => if s == t { Some(Nil) } else { None },
+            _ => None,
+        },
+        PUnit => match v {
+            VUnit => Some(Nil),
+            _ => None,
+        },
+        PTuple(ps) => match v {
+            VTuple(vs) => matchPatternList(ctx, ps, vs),
+            _ => None,
+        },
+        PCtor(name, ps) => match v {
+            VData(vname, fields) => {
+                if canonicalCtor(ctx, name) == vname {
+                    matchPatternList(ctx, ps, fields)
+                } else {
+                    None
+                }
+            },
+            _ => None,
+        },
+        PAnnot(inner, _ty) => matchPattern(ctx, inner, v),
+    }
+}
+
+fn bindParams(ctx: Ctx, params: List<Param>, args: List<Value>) -> List<(String, Value)> {
+    match params {
+        Nil => Nil,
+        Cons(p, prest) => match args {
+            Nil => error("internal: missing function arguments"),
+            Cons(a, arest) => match matchPattern(ctx, p.pat, a) {
+                None => error("function argument pattern did not match"),
+                Some(bs) => append(bs, bindParams(ctx, prest, arest)),
+            },
+        },
+    }
+}
+
+fn checkRequires(ctx: Ctx, reqs: List<Expr>, env: List<(String, Value)>) -> Unit {
+    match reqs {
+        Nil => (),
+        Cons(e, rest) => match evalExpr(ctx, e, env) {
+            VBool(true) => checkRequires(ctx, rest, env),
+            VBool(false) => error("requires clause failed"),
+            _ => error("requires clause must be Bool"),
+        },
+    }
+}
+
+fn checkEnsures(
+    ctx: Ctx,
+    enss: List<Expr>,
+    env: List<(String, Value)>,
+    result: Value,
+) -> Unit {
+    match enss {
+        Nil => (),
+        Cons(e, rest) => {
+            let env2 = Cons(("result", result), env);
+            match evalExpr(ctx, e, env2) {
+                VBool(true) => checkEnsures(ctx, rest, env, result),
+                VBool(false) => error("ensures clause failed"),
+                _ => error("ensures clause must be Bool"),
+            }
+        },
+    }
+}
+
+fn applyFn(ctx: Ctx, f: FnDecl, collected: List<Value>, arg: Value) -> Value {
+    if length(f.params) == 0 {
+        checkRequires(ctx, f.reqs, Nil);
+        let result = evalExpr(ctx, f.body, Nil);
+        checkEnsures(ctx, f.enss, Nil, result);
+        result
+    } else {
+        let args = append(collected, [arg]);
+        if length(args) < length(f.params) {
+            VFn(f, args)
+        } else {
+            let env = bindParams(ctx, f.params, args);
+            checkRequires(ctx, f.reqs, env);
+            let result = evalExpr(ctx, f.body, env);
+            checkEnsures(ctx, f.enss, env, result);
+            result
+        }
+    }
+}
+
+fn evalLetRec(
+    ctx: Ctx,
+    pat: Pattern,
+    value: Expr,
+    env: List<(String, Value)>,
+) -> List<(String, Value)> {
+    match pat {
+        PVar(name) => {
+            let cell: Space<Value> = spaceNew(VUnit);
+            let env2 = Cons((name, VCell(cell)), env);
+            let v = evalExpr(ctx, value, env2);
+            spaceUpdateNormal(cell, v);
+            env2
+        },
+        _ => error("recursive let binding must be a variable"),
+    }
+}
+
+fn evalStmt(ctx: Ctx, stmt: Stmt, env: List<(String, Value)>) -> List<(String, Value)> {
+    match stmt {
+        SExpr(e) => {
+            evalExpr(ctx, e, env);
+            env
+        },
+        SLet(pat, value, isRec) => {
+            if isRec {
+                evalLetRec(ctx, pat, value, env)
+            } else {
+                let v = evalExpr(ctx, value, env);
+                match matchPattern(ctx, pat, v) {
+                    None => error("let pattern did not match"),
+                    Some(bs) => append(bs, env),
+                }
+            }
+        },
+    }
+}
+
+fn evalBlock(
+    ctx: Ctx,
+    stmts: List<Stmt>,
+    tail: Option<Expr>,
+    env: List<(String, Value)>,
+) -> Value {
+    match stmts {
+        Nil => match tail {
+            Some(t) => evalExpr(ctx, t, env),
+            None => VUnit,
+        },
+        Cons(stmt, rest) => {
+            let nextEnv = evalStmt(ctx, stmt, env);
+            evalBlock(ctx, rest, tail, nextEnv)
+        },
+    }
+}
+
+fn evalIf(
+    ctx: Ctx,
+    cond: Expr,
+    thenBranch: Expr,
+    elseBranch: Expr,
+    env: List<(String, Value)>,
+) -> Value {
+    match evalExpr(ctx, cond, env) {
+        VBool(true) => evalExpr(ctx, thenBranch, env),
+        VBool(false) => evalExpr(ctx, elseBranch, env),
+        _ => error("if condition must be Bool"),
+    }
+}
+
+fn tryArms(
+    ctx: Ctx,
+    arms: List<MatchArm>,
+    v: Value,
+    env: List<(String, Value)>,
+) -> Value {
+    match arms {
+        Nil => error("non-exhaustive match at runtime"),
+        Cons(arm, rest) => match matchPattern(ctx, arm.pat, v) {
+            Some(bs) => evalExpr(ctx, arm.body, append(bs, env)),
+            None => tryArms(ctx, rest, v, env),
+        },
+    }
+}
+
+fn evalMatch(
+    ctx: Ctx,
+    scrut: Expr,
+    arms: List<MatchArm>,
+    env: List<(String, Value)>,
+) -> Value {
+    let v = evalExpr(ctx, scrut, env);
+    tryArms(ctx, arms, v, env)
+}
+
+fn evalNot(ctx: Ctx, inner: Expr, env: List<(String, Value)>) -> Value {
+    match evalExpr(ctx, inner, env) {
+        VBool(b) => VBool(!b),
+        _ => error("`!` expects Bool"),
+    }
+}
+
+fn evalNeg(ctx: Ctx, inner: Expr, env: List<(String, Value)>) -> Value {
+    match evalExpr(ctx, inner, env) {
+        VInt(n) => VInt(-n),
+        VFloat(f) => VFloat(-f),
+        _ => error("negation expects Int or Float"),
+    }
+}
+
+fn evalArith(op: BinOp, lv: Value, rv: Value) -> Value {
+    match lv {
+        VInt(a) => match rv {
+            VInt(b) => {
+                if op == BAdd {
+                    VInt(a + b)
+                } else if op == BSub {
+                    VInt(a - b)
+                } else if op == BMul {
+                    VInt(a * b)
+                } else if op == BDiv {
+                    if b == 0 { error("division by zero") } else { VInt(a / b) }
+                } else if op == BMod {
+                    if b == 0 { error("remainder by zero") } else { VInt(a % b) }
+                } else {
+                    error("unknown arithmetic operator")
+                }
+            },
+            _ => error("arithmetic expects matching Int or Float"),
+        },
+        VFloat(a) => match rv {
+            VFloat(b) => {
+                if op == BAdd {
+                    VFloat(a + b)
+                } else if op == BSub {
+                    VFloat(a - b)
+                } else if op == BMul {
+                    VFloat(a * b)
+                } else if op == BDiv {
+                    VFloat(a / b)
+                } else {
+                    error("operator not supported for Float")
+                }
+            },
+            _ => error("arithmetic expects matching Int or Float"),
+        },
+        _ => error("arithmetic expects Int or Float"),
+    }
+}
+
+fn evalCmp(op: BinOp, lv: Value, rv: Value) -> Value {
+    match lv {
+        VInt(a) => match rv {
+            VInt(b) => {
+                if op == BLt { VBool(a < b) }
+                else if op == BLe { VBool(a <= b) }
+                else if op == BGt { VBool(a > b) }
+                else { VBool(a >= b) }
+            },
+            _ => error("comparison expects matching Int or Float"),
+        },
+        VFloat(a) => match rv {
+            VFloat(b) => {
+                if op == BLt { VBool(a < b) }
+                else if op == BLe { VBool(a <= b) }
+                else if op == BGt { VBool(a > b) }
+                else { VBool(a >= b) }
+            },
+            _ => error("comparison expects matching Int or Float"),
+        },
+        _ => error("comparison expects Int or Float"),
+    }
+}
+
+fn evalBinValues(op: BinOp, lv: Value, rv: Value) -> Value {
+    if op == BEq {
+        VBool(valueEqual(lv, rv))
+    } else if op == BNe {
+        VBool(!valueEqual(lv, rv))
+    } else if op == BConcat {
+        match lv {
+            VStr(a) => match rv {
+                VStr(b) => VStr(a ++ b),
+                _ => error("`++` expects String"),
+            },
+            _ => error("`++` expects String"),
+        }
+    } else if op == BAdd || op == BSub || op == BMul || op == BDiv || op == BMod {
+        evalArith(op, lv, rv)
+    } else {
+        evalCmp(op, lv, rv)
+    }
+}
+
+fn evalBin(
+    ctx: Ctx,
+    op: BinOp,
+    l: Expr,
+    r: Expr,
+    env: List<(String, Value)>,
+) -> Value {
+    if op == BAnd {
+        match evalExpr(ctx, l, env) {
+            VBool(false) => VBool(false),
+            VBool(true) => match evalExpr(ctx, r, env) {
+                VBool(b) => VBool(b),
+                _ => error("`&&` expects Bool"),
+            },
+            _ => error("`&&` expects Bool"),
+        }
+    } else if op == BOr {
+        match evalExpr(ctx, l, env) {
+            VBool(true) => VBool(true),
+            VBool(false) => match evalExpr(ctx, r, env) {
+                VBool(b) => VBool(b),
+                _ => error("`||` expects Bool"),
+            },
+            _ => error("`||` expects Bool"),
+        }
+    } else {
+        let lv = evalExpr(ctx, l, env);
+        let rv = evalExpr(ctx, r, env);
+        evalBinValues(op, lv, rv)
+    }
+}
+
+fn evalVar(ctx: Ctx, name: String, env: List<(String, Value)>) -> Value {
+    let found = match lookupList(name, env) {
+        Some(v) => Some(v),
+        None => globalLookup(ctx, name),
+    };
+    match found {
+        None => match knownBuiltinArity(name) {
+            Some(_) => VBuiltin(name, Nil),
+            None => error("unbound variable `" ++ name ++ "`"),
+        },
+        Some(v) => match v {
+            VCell(cell) => spaceRead(cell),
+            _ => v,
+        },
+    }
+}
+
+fn evalCall(
+    ctx: Ctx,
+    callee: Expr,
+    args: List<Expr>,
+    env: List<(String, Value)>,
+) -> Value {
+    let f = spaceNew(evalExpr(ctx, callee, env));
+    applyArgs(ctx, f, args, env)
+}
+
+fn applyArgs(
+    ctx: Ctx,
+    f: Space<Value>,
+    args: List<Expr>,
+    env: List<(String, Value)>,
+) -> Value {
+    match args {
+        Nil => spaceRead(f),
+        Cons(argExpr, rest) => {
+            let argVal = evalExpr(ctx, argExpr, env);
+            let next = applyValue(ctx, spaceRead(f), argVal);
+            spaceUpdateNormal(f, next);
+            applyArgs(ctx, f, rest, env)
+        },
+    }
+}
+
+fn evalRecord(
+    ctx: Ctx,
+    name: String,
+    fields: List<(String, Expr)>,
+    env: List<(String, Value)>,
+) -> Value {
+    let order = match findStructFields(spaceRead(ctx.structs), name) {
+        Some(fs) => fs,
+        None => error("unknown struct `" ++ name ++ "`"),
+    };
+    let vals = map(
+        |f: (String, Expr)| (f.0, evalExpr(ctx, f.1, env)),
+        fields
+    );
+    let ordered = map(
+        |fname: String| match findField(vals, fname) {
+            Some(v) => (fname, v),
+            None => error("missing field `" ++ fname ++ "` for struct `" ++ name ++ "`"),
+        },
+        order
+    );
+    VRecord(name, ordered)
+}
+
+fn evalField(
+    ctx: Ctx,
+    inner: Expr,
+    sel: FieldSel,
+    env: List<(String, Value)>,
+) -> Value {
+    let v = evalExpr(ctx, inner, env);
+    match sel {
+        FName(fname) => match v {
+            VRecord(name, fields) => match findField(fields, fname) {
+                Some(x) => x,
+                None => error("struct `" ++ name ++ "` has no field `" ++ fname ++ "`"),
+            },
+            _ => error("cannot access field `" ++ fname ++ "` on non-record"),
+        },
+        FIndex(i) => match v {
+            VTuple(vs) => match listGet(vs, i) {
+                Some(x) => x,
+                None => error("tuple index out of range"),
+            },
+            _ => error("cannot access tuple index on non-tuple"),
+        },
+    }
+}
+
+fn evalExpr(ctx: Ctx, expr: Expr, env: List<(String, Value)>) -> Value {
+    match expr {
+        EInt(n) => VInt(n),
+        EFloat(n) => VFloat(n),
+        EBool(b) => VBool(b),
+        EStr(s) => VStr(s),
+        EUnit => VUnit,
+        EVar(name) => evalVar(ctx, name, env),
+        ELambda(pat, body) => VClosure(pat, body, env),
+        ECall(callee, args) => evalCall(ctx, callee, args, env),
+        EBlock(stmts, tail) => evalBlock(ctx, stmts, tail, env),
+        EIf(c, t, e) => evalIf(ctx, c, t, e, env),
+        EMatch(scrut, arms) => evalMatch(ctx, scrut, arms, env),
+        EBin(op, l, r) => evalBin(ctx, op, l, r, env),
+        ENot(inner) => evalNot(ctx, inner, env),
+        ENeg(inner) => evalNeg(ctx, inner, env),
+        ETuple(es) => VTuple(map(|e: Expr| evalExpr(ctx, e, env), es)),
+        ERecord(name, fields) => evalRecord(ctx, name, fields, env),
+        EField(inner, sel) => evalField(ctx, inner, sel, env),
+        EAnnot(inner, _ty) => evalExpr(ctx, inner, env),
+    }
+}
+
+fn applyValue(ctx: Ctx, func: Value, arg: Value) -> Value {
+    match func {
+        VClosure(pat, body, env) => match matchPattern(ctx, pat, arg) {
+            Some(bs) => evalExpr(ctx, body, append(bs, env)),
+            None => error("function argument pattern did not match"),
+        },
+        VFn(f, collected) => applyFn(ctx, f, collected, arg),
+        VBuiltin(name, collected) => applyBuiltin(ctx, name, collected, arg),
+        VCtor(name, arity, collected) => {
+            let args2 = append(collected, [arg]);
+            if length(args2) == arity {
+                VData(name, args2)
+            } else {
+                VCtor(name, arity, args2)
+            }
+        },
+        VCell(cell) => applyValue(ctx, spaceRead(cell), arg),
+        _ => error("cannot apply non-function value"),
+    }
+}
+
+// --- Target builtins -------------------------------------------------------
+
+fn knownBuiltinArity(name: String) -> Option<Int> {
+    if elem(
+        name,
+        [
+            "print", "println", "show", "not", "strLength", "intToStr", "strToInt",
+            "error", "readLine", "readFile", "envVar", "strChars", "charCode",
+            "floatToStr", "strToFloat", "intToFloat", "floatToInt", "floatSqrt",
+            "floatExp", "floatLog", "floatTanh", "floatSin", "floatCos", "erf",
+            "erfc", "spaceNew", "spaceRead", "spaceCompact", "spaceFree",
+            "spaceAlive", "spaceDiffDepth", "spaceIsDiff", "memoryStats",
+            "memoryResetStats", "nowNanos", "availableParallelism", "tcpListen",
+            "tcpLocalPort", "tcpAccept", "tcpClose", "forever", "toF16", "fromF16",
+            "toBF16", "fromBF16", "toFP8", "fromFP8", "mapFile", "mappedLength",
+            "mlockMapped", "munlockMapped", "readFileDirect", "pinCpu",
+            "setFlushToZero", "setDenormalsAreZero", "floatControlState",
+            "argCount", "argAt", "splitLines"
+        ]
+    ) {
+        Some(1)
+    } else if elem(
+        name,
+        [
+            "strConcat", "strAt", "writeFile", "floatPow", "spaceUpdate",
+            "spaceUpdateNormal", "spaceUpdateDiff", "tcpListenOn", "tcpConnect",
+            "tcpRead", "tcpWrite", "tcpSetZeroCopy", "runCommand", "whileLoop",
+            "dequantizeI8", "u8DotI8", "mappedByteAt", "madviseMapped",
+            "numaBindMapped", "strContains", "strStartsWith"
+        ]
+    ) {
+        Some(2)
+    } else if elem(name, ["strSlice", "dequantizeU8", "mappedSlice"]) {
+        Some(3)
+    } else {
+        None
+    }
+}
+
+fn builtinArity(name: String) -> Int {
+    match knownBuiltinArity(name) {
+        Some(n) => n,
+        None => error("unknown builtin `" ++ name ++ "`"),
+    }
+}
+
+fn applyBuiltin(ctx: Ctx, name: String, collected: List<Value>, arg: Value) -> Value {
+    let args = append(collected, [arg]);
+    let arity = builtinArity(name);
+    if length(args) < arity {
+        VBuiltin(name, args)
+    } else if length(args) > arity {
+        error("builtin `" ++ name ++ "` received too many arguments")
+    } else {
+        callBuiltin(ctx, name, args)
+    }
+}
+
+fn callBuiltin(ctx: Ctx, name: String, args: List<Value>) -> Value {
+    if name == "print" {
+        print(showValue(argOf(args, 0), false));
+        VUnit
+    } else if name == "println" {
+        println(showValue(argOf(args, 0), false));
+        VUnit
+    } else if name == "show" {
+        VStr(showValue(argOf(args, 0), true))
+    } else if name == "not" {
+        VBool(!asBool(argOf(args, 0)))
+    } else if name == "strLength" {
+        VInt(strLength(asStr(argOf(args, 0))))
+    } else if name == "strConcat" {
+        VStr(strConcat(asStr(argOf(args, 0)), asStr(argOf(args, 1))))
+    } else if name == "strAt" {
+        VStr(strAt(asStr(argOf(args, 0)), asInt(argOf(args, 1))))
+    } else if name == "strSlice" {
+        VStr(strSlice(asStr(argOf(args, 0)), asInt(argOf(args, 1)), asInt(argOf(args, 2))))
+    } else if name == "intToStr" {
+        VStr(intToStr(asInt(argOf(args, 0))))
+    } else if name == "strToInt" {
+        VInt(strToInt(asStr(argOf(args, 0))))
+    } else if name == "error" {
+        error(asStr(argOf(args, 0)))
+    } else if name == "readLine" {
+        match argOf(args, 0) {
+            VUnit => VStr(readLine(())),
+            _ => error("readLine expects Unit"),
+        }
+    } else if name == "readFile" {
+        VStr(readFile(asStr(argOf(args, 0))))
+    } else if name == "writeFile" {
+        writeFile(asStr(argOf(args, 0)), asStr(argOf(args, 1)));
+        VUnit
+    } else if name == "envVar" {
+        VStr(envVar(asStr(argOf(args, 0))))
+    } else if name == "argCount" {
+        VInt(argCount(()))
+    } else if name == "argAt" {
+        VStr(argAt(asInt(argOf(args, 0))))
+    } else if name == "splitLines" {
+        stringsToTargetList(splitLines(asStr(argOf(args, 0))))
+    } else if name == "strChars" {
+        stringsToTargetList(strChars(asStr(argOf(args, 0))))
+    } else if name == "strContains" {
+        VBool(strContains(asStr(argOf(args, 0)), asStr(argOf(args, 1))))
+    } else if name == "strStartsWith" {
+        VBool(strStartsWith(asStr(argOf(args, 0)), asStr(argOf(args, 1))))
+    } else if name == "charCode" {
+        VInt(charCode(asStr(argOf(args, 0))))
+    } else if name == "floatToStr" {
+        VStr(floatToStr(asFloat(argOf(args, 0))))
+    } else if name == "strToFloat" {
+        VFloat(strToFloat(asStr(argOf(args, 0))))
+    } else if name == "intToFloat" {
+        VFloat(intToFloat(asInt(argOf(args, 0))))
+    } else if name == "floatToInt" {
+        VInt(floatToInt(asFloat(argOf(args, 0))))
+    } else if name == "floatSqrt" {
+        VFloat(floatSqrt(asFloat(argOf(args, 0))))
+    } else if name == "floatExp" {
+        VFloat(floatExp(asFloat(argOf(args, 0))))
+    } else if name == "floatLog" {
+        VFloat(floatLog(asFloat(argOf(args, 0))))
+    } else if name == "floatTanh" {
+        VFloat(floatTanh(asFloat(argOf(args, 0))))
+    } else if name == "floatSin" {
+        VFloat(floatSin(asFloat(argOf(args, 0))))
+    } else if name == "floatCos" {
+        VFloat(floatCos(asFloat(argOf(args, 0))))
+    } else if name == "erf" {
+        VFloat(erf(asFloat(argOf(args, 0))))
+    } else if name == "erfc" {
+        VFloat(erfc(asFloat(argOf(args, 0))))
+    } else if name == "floatPow" {
+        VFloat(floatPow(asFloat(argOf(args, 0)), asFloat(argOf(args, 1))))
+    } else if name == "toF16" {
+        VInt(toF16(asFloat(argOf(args, 0))))
+    } else if name == "fromF16" {
+        VFloat(fromF16(asInt(argOf(args, 0))))
+    } else if name == "toBF16" {
+        VInt(toBF16(asFloat(argOf(args, 0))))
+    } else if name == "fromBF16" {
+        VFloat(fromBF16(asInt(argOf(args, 0))))
+    } else if name == "toFP8" {
+        VInt(toFP8(asFloat(argOf(args, 0))))
+    } else if name == "fromFP8" {
+        VFloat(fromFP8(asInt(argOf(args, 0))))
+    } else if name == "setFlushToZero" {
+        setFlushToZero(asBool(argOf(args, 0)));
+        VUnit
+    } else if name == "setDenormalsAreZero" {
+        setDenormalsAreZero(asBool(argOf(args, 0)));
+        VUnit
+    } else if name == "floatControlState" {
+        let (ftz, daz) = floatControlState(());
+        VTuple([VBool(ftz), VBool(daz)])
+    } else if name == "dequantizeU8" {
+        floatsToTargetList(
+            dequantizeU8(
+                listToInts(argOf(args, 0)),
+                asFloat(argOf(args, 1)),
+                asInt(argOf(args, 2))
+            )
+        )
+    } else if name == "dequantizeI8" {
+        floatsToTargetList(dequantizeI8(listToInts(argOf(args, 0)), asFloat(argOf(args, 1))))
+    } else if name == "u8DotI8" {
+        VInt(u8DotI8(listToInts(argOf(args, 0)), listToInts(argOf(args, 1))))
+    } else if name == "spaceNew" {
+        VSpace(spaceNew(argOf(args, 0)))
+    } else if name == "spaceRead" {
+        spaceRead(asSpace(argOf(args, 0)))
+    } else if name == "spaceUpdate" {
+        spaceUpdate(asSpace(argOf(args, 0)), argOf(args, 1));
+        VUnit
+    } else if name == "spaceUpdateNormal" {
+        spaceUpdateNormal(asSpace(argOf(args, 0)), argOf(args, 1));
+        VUnit
+    } else if name == "spaceUpdateDiff" {
+        spaceUpdateDiff(asSpace(argOf(args, 0)), argOf(args, 1));
+        VUnit
+    } else if name == "spaceCompact" {
+        spaceCompact(asSpace(argOf(args, 0)));
+        VUnit
+    } else if name == "spaceFree" {
+        spaceFree(asSpace(argOf(args, 0)));
+        VUnit
+    } else if name == "spaceAlive" {
+        VBool(spaceAlive(asSpace(argOf(args, 0))))
+    } else if name == "spaceDiffDepth" {
+        VInt(spaceDiffDepth(asSpace(argOf(args, 0))))
+    } else if name == "spaceIsDiff" {
+        VBool(spaceIsDiff(asSpace(argOf(args, 0))))
+    } else if name == "memoryStats" {
+        VStr(memoryStats(()))
+    } else if name == "memoryResetStats" {
+        memoryResetStats(());
+        VUnit
+    } else if name == "mapFile" {
+        VMapped(mapFile(asStr(argOf(args, 0))))
+    } else if name == "mappedLength" {
+        VInt(mappedLength(asMapped(argOf(args, 0))))
+    } else if name == "mappedSlice" {
+        VStr(mappedSlice(asMapped(argOf(args, 0)), asInt(argOf(args, 1)), asInt(argOf(args, 2))))
+    } else if name == "mappedByteAt" {
+        VInt(mappedByteAt(asMapped(argOf(args, 0)), asInt(argOf(args, 1))))
+    } else if name == "mlockMapped" {
+        mlockMapped(asMapped(argOf(args, 0)));
+        VUnit
+    } else if name == "munlockMapped" {
+        munlockMapped(asMapped(argOf(args, 0)));
+        VUnit
+    } else if name == "madviseMapped" {
+        madviseMapped(asMapped(argOf(args, 0)), asInt(argOf(args, 1)));
+        VUnit
+    } else if name == "numaBindMapped" {
+        numaBindMapped(asMapped(argOf(args, 0)), asInt(argOf(args, 1)));
+        VUnit
+    } else if name == "readFileDirect" {
+        VStr(readFileDirect(asStr(argOf(args, 0))))
+    } else if name == "tcpListen" {
+        VInt(tcpListen(asInt(argOf(args, 0))))
+    } else if name == "tcpListenOn" {
+        VInt(tcpListenOn(asStr(argOf(args, 0)), asInt(argOf(args, 1))))
+    } else if name == "tcpLocalPort" {
+        VInt(tcpLocalPort(asInt(argOf(args, 0))))
+    } else if name == "tcpAccept" {
+        VInt(tcpAccept(asInt(argOf(args, 0))))
+    } else if name == "tcpConnect" {
+        VInt(tcpConnect(asStr(argOf(args, 0)), asInt(argOf(args, 1))))
+    } else if name == "tcpRead" {
+        VStr(tcpRead(asInt(argOf(args, 0)), asInt(argOf(args, 1))))
+    } else if name == "tcpWrite" {
+        tcpWrite(asInt(argOf(args, 0)), asStr(argOf(args, 1)));
+        VUnit
+    } else if name == "tcpClose" {
+        tcpClose(asInt(argOf(args, 0)));
+        VUnit
+    } else if name == "tcpSetZeroCopy" {
+        tcpSetZeroCopy(asInt(argOf(args, 0)), asBool(argOf(args, 1)));
+        VUnit
+    } else if name == "runCommand" {
+        VStr(runCommand(asStr(argOf(args, 0)), listToStrings(argOf(args, 1))))
+    } else if name == "envVar" {
+        VStr(envVar(asStr(argOf(args, 0))))
+    } else if name == "nowNanos" {
+        VInt(nowNanos(()))
+    } else if name == "availableParallelism" {
+        VInt(availableParallelism(()))
+    } else if name == "pinCpu" {
+        pinCpu(asInt(argOf(args, 0)));
+        VUnit
+    } else if name == "whileLoop" {
+        let condF = argOf(args, 0);
+        let bodyF = argOf(args, 1);
+        whileLoop(
+            || match applyValue(ctx, condF, VUnit) {
+                VBool(b) => b,
+                _ => error("whileLoop condition must be Bool"),
+            },
+            || {
+                applyValue(ctx, bodyF, VUnit);
+                ()
+            }
+        );
+        VUnit
+    } else if name == "forever" {
+        let f = argOf(args, 0);
+        whileLoop(
+            || true,
+            || {
+                applyValue(ctx, f, VUnit);
+                ()
+            }
+        );
+        VUnit
+    } else {
+        error("unknown builtin `" ++ name ++ "`")
+    }
+}
+
+// --- Entry point -----------------------------------------------------------
+
+fn runProgram(path: String) -> Unit {
+    let ctx = Ctx {
+        globals: spaceNew(Nil),
+        ctors: spaceNew(Nil),
+        structs: spaceNew(Nil),
+    };
+    let preludeSrc = readFile("lib/prelude.fr");
+    let preludeProg = parseProgram(preludeSrc);
+    installDecls(ctx, preludeProg.decls);
+    let src = readFile(path);
+    let prog = parseProgram(src);
+    installDecls(ctx, prog.decls);
+    match globalLookup(ctx, "main") {
+        None => (),
+        Some(f) => {
+            applyValue(ctx, f, VUnit);
+            ()
+        },
+    }
+}
+
+fn main() {
+    let path = envVar("FROTTLE_PROGRAM");
+    if strLength(path) == 0 {
+        println("selfhost: set FROTTLE_PROGRAM=<file.fr> to run a Frottle program")
+    } else {
+        runProgram(path)
+    }
+}
