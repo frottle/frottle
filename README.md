@@ -53,8 +53,10 @@ ML/architecture audit and the lineage/attribution audit.
 # Run the benchmark
 ./bootstrap/frottle-seed run selfhost/frottle.fr examples/benchmark.fr
 
-# Install Frottle system-wide with the Frottle-written package manager
-./bootstrap/frottle-seed run frmanager/frmanager.fr install
+# Install Frottle + frmanager + frackages (non-root installs to ~/.local)
+curl -fsSL https://raw.githubusercontent.com/frottle/frmanager/main/install | sh
+export PATH="$HOME/.local/bin:$PATH"
+frmanager list
 ```
 
 ## A tour of Frottle
@@ -295,9 +297,10 @@ diff vs normal memory updates, and float math:
 
 ## Packages
 
-- [`frottle/frmanager`](https://github.com/frottle/frmanager) — package manager
-  written in Frottle; installs Frottle system-wide and builds packages on
-  device.
+- [`frottle/frmanager`](https://github.com/frottle/frmanager) — separate repo:
+  package manager written in Frottle; installs Frottle system-wide or into
+  `~/.local`, and builds packages on device. It is not vendored in this
+  checkout; install it with the one-liner above.
 - [`frottle/frackages`](https://github.com/frottle/frackages) — Frottle
   packages: `frinter`, base packages, Python-inspired rewrites, `podman`,
   `maps`, `ml`, `surf` (HTTPS-capable text browser), `wasm` (Frottle-to-WASM
