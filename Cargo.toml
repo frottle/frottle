@@ -1,0 +1,18 @@
+[package]
+name = "frottle"
+version = "0.1.0"
+edition = "2021"
+description = "Frottle: a small statically typed functional programming language"
+license = "Apache-2.0"
+
+[lib]
+name = "frottle"
+path = "src/lib.rs"
+
+[[bin]]
+name = "frottle"
+path = "src/main.rs"
+
+[profile.release]
+opt-level = 3
+lto = true

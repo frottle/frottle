@@ -1,0 +1,1044 @@
+use std::collections::{HashMap, HashSet};
+
+use crate::ast::*;
+use crate::error::{Error, Result};
+use crate::span::Span;
+use crate::types::{Scheme, Type, SCHEME_VAR_BASE};
+
+pub type TypeEnv = HashMap<String, Scheme>;
+
+#[derive(Clone, Debug)]
+pub struct CtorInfo {
+    pub arity: usize,
+    pub scheme: Scheme,
+    pub enum_name: String,
+    pub variant_name: String,
+}
+
+#[derive(Clone, Debug)]
+pub struct EnumInfo {
+    pub name: String,
+    pub params: Vec<String>,
+    pub variants: Vec<String>,
+}
+
+#[derive(Clone, Debug)]
+pub struct StructInfo {
+    pub name: String,
+    pub params: Vec<String>,
+    pub fields: Vec<(String, Type)>,
+}
+
+pub fn builtin_type_env() -> TypeEnv {
+    let mut env = TypeEnv::new();
+    let v = |i: usize| Type::Var(SCHEME_VAR_BASE + i);
+
+    env.insert(
+        "print".to_string(),
+        Scheme::poly(vec![SCHEME_VAR_BASE], Type::fun(v(0), Type::Unit)),
+    );
+    env.insert(
+        "println".to_string(),
+        Scheme::poly(vec![SCHEME_VAR_BASE], Type::fun(v(0), Type::Unit)),
+    );
+    env.insert(
+        "show".to_string(),
+        Scheme::poly(vec![SCHEME_VAR_BASE], Type::fun(v(0), Type::String)),
+    );
+    env.insert(
+        "not".to_string(),
+        Scheme::mono(Type::fun(Type::Bool, Type::Bool)),
+    );
+    env.insert(
+        "strLength".to_string(),
+        Scheme::mono(Type::fun(Type::String, Type::Int)),
+    );
+    env.insert(
+        "strConcat".to_string(),
+        Scheme::mono(Type::fun(
+            Type::String,
+            Type::fun(Type::String, Type::String),
+        )),
+    );
+    env.insert(
+        "strAt".to_string(),
+        Scheme::mono(Type::fun(
+            Type::String,
+            Type::fun(Type::Int, Type::String),
+        )),
+    );
+    env.insert(
+        "strSlice".to_string(),
+        Scheme::mono(Type::fun(
+            Type::String,
+            Type::fun(Type::Int, Type::fun(Type::Int, Type::String)),
+        )),
+    );
+    env.insert(
+        "intToStr".to_string(),
+        Scheme::mono(Type::fun(Type::Int, Type::String)),
+    );
+    env.insert(
+        "strToInt".to_string(),
+        Scheme::mono(Type::fun(Type::String, Type::Int)),
+    );
+    env.insert(
+        "error".to_string(),
+        Scheme::poly(vec![SCHEME_VAR_BASE], Type::fun(Type::String, v(0))),
+    );
+    env.insert(
+        "readLine".to_string(),
+        Scheme::mono(Type::fun(Type::Unit, Type::String)),
+    );
+    env.insert(
+        "readFile".to_string(),
+        Scheme::mono(Type::fun(Type::String, Type::String)),
+    );
+    env.insert(
+        "writeFile".to_string(),
+        Scheme::mono(Type::fun(
+            Type::String,
+            Type::fun(Type::String, Type::Unit),
+        )),
+    );
+
+    env
+}
+
+#[derive(Clone)]
+pub struct TypeChecker {
+    next_var: usize,
+    subst: Vec<Option<Type>>,
+    pub env: TypeEnv,
+    pub ctors: HashMap<String, CtorInfo>,
+    pub short_ctors: HashMap<String, String>,
+    pub ambiguous_ctors: HashSet<String>,
+    pub enums: HashMap<String, EnumInfo>,
+    pub structs: HashMap<String, StructInfo>,
+    pub data_arities: HashMap<String, usize>,
+    rigid_scope: HashMap<String, Type>,
+}
+
+impl TypeChecker {
+    pub fn new() -> Self {
+        TypeChecker {
+            next_var: 0,
+            subst: Vec::new(),
+            env: builtin_type_env(),
+            ctors: HashMap::new(),
+            short_ctors: HashMap::new(),
+            ambiguous_ctors: HashSet::new(),
+            enums: HashMap::new(),
+            structs: HashMap::new(),
+            data_arities: HashMap::new(),
+            rigid_scope: HashMap::new(),
+        }
+    }
+
+    fn fresh(&mut self) -> Type {
+        let id = self.next_var;
+        self.next_var += 1;
+        self.subst.push(None);
+        Type::Var(id)
+    }
+
+    pub fn resolve(&self, ty: &Type) -> Type {
+        match ty {
+            Type::Var(id) => {
+                if *id < self.subst.len() {
+                    if let Some(bound) = &self.subst[*id] {
+                        return self.resolve(bound);
+                    }
+                }
+                Type::Var(*id)
+            }
+            Type::Rigid(name) => Type::Rigid(name.clone()),
+            Type::Fun(a, b) => Type::fun(self.resolve(a), self.resolve(b)),
+            Type::Tuple(elems) => Type::Tuple(elems.iter().map(|t| self.resolve(t)).collect()),
+            Type::Con(name, args) => {
+                Type::Con(name.clone(), args.iter().map(|t| self.resolve(t)).collect())
+            }
+            other => other.clone(),
+        }
+    }
+
+    fn occurs(&self, id: usize, ty: &Type) -> bool {
+        match self.resolve(ty) {
+            Type::Var(v) => v == id,
+            Type::Fun(a, b) => self.occurs(id, &a) || self.occurs(id, &b),
+            Type::Tuple(elems) => elems.iter().any(|t| self.occurs(id, t)),
+            Type::Con(_, args) => args.iter().any(|t| self.occurs(id, t)),
+            _ => false,
+        }
+    }
+
+    fn unify(&mut self, a: &Type, b: &Type, span: Span) -> Result<()> {
+        let a = self.resolve(a);
+        let b = self.resolve(b);
+        match (&a, &b) {
+            (Type::Int, Type::Int)
+            | (Type::Bool, Type::Bool)
+            | (Type::String, Type::String)
+            | (Type::Unit, Type::Unit) => Ok(()),
+            (Type::Rigid(x), Type::Rigid(y)) if x == y => Ok(()),
+            (Type::Var(x), Type::Var(y)) if x == y => Ok(()),
+            (Type::Var(x), other) => {
+                if self.occurs(*x, other) {
+                    return Err(Error::at(
+                        format!("infinite type: cannot construct {} with itself", a.pretty()),
+                        span,
+                    ));
+                }
+                if *x >= self.subst.len() {
+                    return Err(Error::at("internal error: unknown type variable", span));
+                }
+                self.subst[*x] = Some(other.clone());
+                Ok(())
+            }
+            (other, Type::Var(y)) => {
+                if self.occurs(*y, other) {
+                    return Err(Error::at(
+                        format!("infinite type: cannot construct {} with itself", b.pretty()),
+                        span,
+                    ));
+                }
+                if *y >= self.subst.len() {
+                    return Err(Error::at("internal error: unknown type variable", span));
+                }
+                self.subst[*y] = Some(other.clone());
+                Ok(())
+            }
+            (Type::Fun(a1, a2), Type::Fun(b1, b2)) => {
+                self.unify(a1, b1, span)?;
+                self.unify(a2, b2, span)
+            }
+            (Type::Tuple(xs), Type::Tuple(ys)) if xs.len() == ys.len() => {
+                for (x, y) in xs.iter().zip(ys.iter()) {
+                    self.unify(x, y, span)?;
+                }
+                Ok(())
+            }
+            (Type::Con(n1, xs), Type::Con(n2, ys)) if n1 == n2 && xs.len() == ys.len() => {
+                for (x, y) in xs.iter().zip(ys.iter()) {
+                    self.unify(x, y, span)?;
+                }
+                Ok(())
+            }
+            _ => Err(Error::at(
+                format!("type mismatch: expected {}, found {}", a.pretty(), b.pretty()),
+                span,
+            )),
+        }
+    }
+
+    fn instantiate(&mut self, scheme: &Scheme) -> Type {
+        if scheme.vars.is_empty() {
+            return scheme.ty.clone();
+        }
+        let mut mapping = HashMap::new();
+        for &v in &scheme.vars {
+            mapping.insert(v, self.fresh());
+        }
+        substitute(&scheme.ty, &mapping)
+    }
+
+    pub fn generalize(&self, env: &TypeEnv, ty: &Type) -> Scheme {
+        let ty = self.resolve(ty);
+        let mut fv_ty = HashSet::new();
+        collect_free(&ty, &mut fv_ty);
+
+        let mut fv_env = HashSet::new();
+        for scheme in env.values() {
+            let resolved = self.resolve(&scheme.ty);
+            let mut fv = HashSet::new();
+            collect_free(&resolved, &mut fv);
+            for v in &scheme.vars {
+                fv.remove(v);
+            }
+            fv_env.extend(fv);
+        }
+
+        let mut vars: Vec<usize> = fv_ty.difference(&fv_env).copied().collect();
+        vars.sort_unstable();
+        Scheme { vars, ty }
+    }
+
+    fn decompose_fun(&self, ty: &Type, arity: usize, span: Span) -> Result<(Vec<Type>, Type)> {
+        let mut current = self.resolve(ty);
+        let mut args = Vec::new();
+        for _ in 0..arity {
+            match current {
+                Type::Fun(a, b) => {
+                    args.push(*a);
+                    current = self.resolve(&b);
+                }
+                _ => {
+                    return Err(Error::at(
+                        "internal error: constructor has a non-function type",
+                        span,
+                    ))
+                }
+            }
+        }
+        Ok((args, current))
+    }
+
+    fn convert_type_expr(
+        &mut self,
+        te: &TypeExpr,
+        type_vars: &HashMap<String, Type>,
+        span: Span,
+    ) -> Result<Type> {
+        match te {
+            TypeExpr::TyName(name, args) => {
+                if let Some(t) = type_vars.get(name) {
+                    if !args.is_empty() {
+                        return Err(Error::at(
+                            format!("type variable `{}` takes no arguments", name),
+                            span,
+                        ));
+                    }
+                    return Ok(t.clone());
+                }
+                match name.as_str() {
+                    "Int" | "Bool" | "String" | "Unit" => {
+                        if !args.is_empty() {
+                            return Err(Error::at(
+                                format!("type `{}` takes no arguments", name),
+                                span,
+                            ));
+                        }
+                        return Ok(match name.as_str() {
+                            "Int" => Type::Int,
+                            "Bool" => Type::Bool,
+                            "String" => Type::String,
+                            _ => Type::Unit,
+                        });
+                    }
+                    _ => {}
+                }
+                let arity = self
+                    .data_arities
+                    .get(name)
+                    .copied()
+                    .ok_or_else(|| Error::at(format!("unknown type `{}`", name), span))?;
+                if args.len() != arity {
+                    return Err(Error::at(
+                        format!(
+                            "type `{}` expects {} argument{}, found {}",
+                            name,
+                            arity,
+                            if arity == 1 { "" } else { "s" },
+                            args.len()
+                        ),
+                        span,
+                    ));
+                }
+                let mut converted = Vec::new();
+                for a in args {
+                    converted.push(self.convert_type_expr(a, type_vars, span)?);
+                }
+                Ok(Type::Con(name.clone(), converted))
+            }
+            TypeExpr::TyFun(a, b) => {
+                let a = self.convert_type_expr(a, type_vars, span)?;
+                let b = self.convert_type_expr(b, type_vars, span)?;
+                Ok(Type::fun(a, b))
+            }
+            TypeExpr::TyTuple(elems) => {
+                let mut converted = Vec::new();
+                for e in elems {
+                    converted.push(self.convert_type_expr(e, type_vars, span)?);
+                }
+                Ok(Type::Tuple(converted))
+            }
+            TypeExpr::TyUnit => Ok(Type::Unit),
+        }
+    }
+
+    fn annotation_type(&mut self, te: &TypeExpr, span: Span) -> Result<Type> {
+        let vars = self.rigid_scope.clone();
+        self.convert_type_expr(te, &vars, span)
+    }
+
+    fn is_builtin_type_name(name: &str) -> bool {
+        matches!(name, "Int" | "Bool" | "String" | "Unit")
+    }
+
+    fn register_short_ctor(&mut self, short: &str, full: &str, scheme: &Scheme) {
+        if self.ambiguous_ctors.contains(short) {
+            return;
+        }
+        if let Some(existing) = self.short_ctors.get(short) {
+            if existing != full {
+                self.ambiguous_ctors.insert(short.to_string());
+                self.short_ctors.remove(short);
+                self.env.remove(short);
+            }
+        } else {
+            self.short_ctors.insert(short.to_string(), full.to_string());
+            self.env.insert(short.to_string(), scheme.clone());
+        }
+    }
+
+    pub fn register_type_decls(
+        &mut self,
+        enums: &[&EnumDecl],
+        structs: &[&StructDecl],
+    ) -> Result<()> {
+        for e in enums {
+            if Self::is_builtin_type_name(&e.name) {
+                return Err(Error::at(
+                    format!("cannot redefine built-in type `{}`", e.name),
+                    e.span,
+                ));
+            }
+            if self.data_arities.contains_key(&e.name) {
+                return Err(Error::at(
+                    format!("type `{}` is already defined", e.name),
+                    e.span,
+                ));
+            }
+            self.data_arities.insert(e.name.clone(), e.params.len());
+        }
+        for s in structs {
+            if Self::is_builtin_type_name(&s.name) {
+                return Err(Error::at(
+                    format!("cannot redefine built-in type `{}`", s.name),
+                    s.span,
+                ));
+            }
+            if self.data_arities.contains_key(&s.name) {
+                return Err(Error::at(
+                    format!("type `{}` is already defined", s.name),
+                    s.span,
+                ));
+            }
+            self.data_arities.insert(s.name.clone(), s.params.len());
+        }
+
+        for e in enums {
+            let mut vars = HashMap::new();
+            let mut param_vars = Vec::new();
+            for (i, p) in e.params.iter().enumerate() {
+                let v = Type::Var(SCHEME_VAR_BASE + i);
+                vars.insert(p.clone(), v.clone());
+                param_vars.push(v);
+            }
+            let result = Type::Con(e.name.clone(), param_vars);
+            let mut variant_names = Vec::new();
+            for v in &e.variants {
+                let full = format!("{}::{}", e.name, v.name);
+                if self.ctors.contains_key(&full) {
+                    return Err(Error::at(
+                        format!("variant `{}` is already defined", full),
+                        v.span,
+                    ));
+                }
+                let mut field_tys = Vec::new();
+                for f in &v.fields {
+                    field_tys.push(self.convert_type_expr(f, &vars, v.span)?);
+                }
+                let mut ty = result.clone();
+                for ft in field_tys.into_iter().rev() {
+                    ty = Type::fun(ft, ty);
+                }
+                let scheme = Scheme::poly(
+                    (0..e.params.len()).map(|i| SCHEME_VAR_BASE + i).collect(),
+                    ty,
+                );
+                self.ctors.insert(
+                    full.clone(),
+                    CtorInfo {
+                        arity: v.fields.len(),
+                        scheme: scheme.clone(),
+                        enum_name: e.name.clone(),
+                        variant_name: v.name.clone(),
+                    },
+                );
+                self.env.insert(full.clone(), scheme.clone());
+                self.register_short_ctor(&v.name, &full, &scheme);
+                variant_names.push(full);
+            }
+            self.enums.insert(
+                e.name.clone(),
+                EnumInfo {
+                    name: e.name.clone(),
+                    params: e.params.clone(),
+                    variants: variant_names,
+                },
+            );
+        }
+
+        for s in structs {
+            let mut vars = HashMap::new();
+            for (i, p) in s.params.iter().enumerate() {
+                vars.insert(p.clone(), Type::Var(SCHEME_VAR_BASE + i));
+            }
+            let mut fields = Vec::new();
+            let mut seen = HashSet::new();
+            for f in &s.fields {
+                if !seen.insert(f.name.clone()) {
+                    return Err(Error::at(
+                        format!("duplicate field `{}` in struct `{}`", f.name, s.name),
+                        f.span,
+                    ));
+                }
+                let ty = self.convert_type_expr(&f.ty, &vars, f.span)?;
+                fields.push((f.name.clone(), ty));
+            }
+            self.structs.insert(
+                s.name.clone(),
+                StructInfo {
+                    name: s.name.clone(),
+                    params: s.params.clone(),
+                    fields,
+                },
+            );
+        }
+        Ok(())
+    }
+
+    fn build_fn_types(&mut self, decl: &FnDecl) -> Result<(Scheme, Vec<Type>, Type)> {
+        let mut scheme_vars = HashMap::new();
+        for (i, g) in decl.generics.iter().enumerate() {
+            scheme_vars.insert(g.clone(), Type::Var(SCHEME_VAR_BASE + i));
+        }
+        let mut rigid_vars = HashMap::new();
+        for g in &decl.generics {
+            rigid_vars.insert(g.clone(), Type::Rigid(g.clone()));
+        }
+        let mut param_tys_scheme = Vec::new();
+        let mut param_tys_rigid = Vec::new();
+        for p in &decl.params {
+            param_tys_scheme.push(self.convert_type_expr(&p.ty, &scheme_vars, p.span)?);
+            param_tys_rigid.push(self.convert_type_expr(&p.ty, &rigid_vars, p.span)?);
+        }
+        let ret_scheme = self.convert_type_expr(&decl.ret, &scheme_vars, decl.span)?;
+        let ret_rigid = self.convert_type_expr(&decl.ret, &rigid_vars, decl.span)?;
+
+        let mut scheme_ty = ret_scheme;
+        for t in param_tys_scheme.into_iter().rev() {
+            scheme_ty = Type::fun(t, scheme_ty);
+        }
+        if decl.params.is_empty() {
+            scheme_ty = Type::fun(Type::Unit, scheme_ty);
+        }
+        let scheme = Scheme::poly(
+            (0..decl.generics.len())
+                .map(|i| SCHEME_VAR_BASE + i)
+                .collect(),
+            scheme_ty,
+        );
+        Ok((scheme, param_tys_rigid, ret_rigid))
+    }
+
+    pub fn check_program(&mut self, program: &Program) -> Result<()> {
+        let mut enums = Vec::new();
+        let mut structs = Vec::new();
+        let mut fns = Vec::new();
+        let mut consts = Vec::new();
+        for decl in &program.decls {
+            match decl {
+                Decl::Enum(e) => enums.push(e),
+                Decl::Struct(s) => structs.push(s),
+                Decl::Fn(f) => fns.push(f),
+                Decl::Const(c) => consts.push(c),
+            }
+        }
+        self.register_type_decls(&enums, &structs)?;
+
+        let mut fn_checks = Vec::new();
+        for f in fns {
+            let (scheme, param_tys, ret_ty) = self.build_fn_types(f)?;
+            self.env.insert(f.name.clone(), scheme);
+            fn_checks.push((f, param_tys, ret_ty));
+        }
+
+        for c in consts {
+            self.check_const(c)?;
+        }
+
+        for (f, param_tys, ret_ty) in fn_checks {
+            self.check_fn(f, &param_tys, &ret_ty)?;
+        }
+        Ok(())
+    }
+
+    fn check_const(&mut self, decl: &ConstDecl) -> Result<()> {
+        let empty = HashMap::new();
+        let ann = self.convert_type_expr(&decl.ty, &empty, decl.span)?;
+        let env = self.env.clone();
+        let value_ty = self.infer(&decl.value, &env)?;
+        self.unify(&value_ty, &ann, decl.span)?;
+        self.env
+            .insert(decl.name.clone(), Scheme::mono(self.resolve(&ann)));
+        Ok(())
+    }
+
+    fn check_fn(&mut self, decl: &FnDecl, param_tys: &[Type], ret_ty: &Type) -> Result<()> {
+        let old_scope = self.rigid_scope.clone();
+        self.rigid_scope = decl
+            .generics
+            .iter()
+            .map(|g| (g.clone(), Type::Rigid(g.clone())))
+            .collect();
+        let result = self.check_fn_inner(decl, param_tys, ret_ty);
+        self.rigid_scope = old_scope;
+        result
+    }
+
+    fn check_fn_inner(&mut self, decl: &FnDecl, param_tys: &[Type], ret_ty: &Type) -> Result<()> {
+        let mut local_env = self.env.clone();
+        for (p, ty) in decl.params.iter().zip(param_tys.iter()) {
+            let mut bindings = Vec::new();
+            self.check_pattern(&p.pattern, ty, &mut bindings)?;
+            for (name, bty) in bindings {
+                local_env.insert(name, Scheme::mono(bty));
+            }
+        }
+        for req in &decl.requires {
+            let ty = self.infer(req, &local_env)?;
+            self.unify(&ty, &Type::Bool, req.span)?;
+        }
+        let body_ty = self.infer(&decl.body, &local_env)?;
+        self.unify(&body_ty, ret_ty, decl.body.span)?;
+        if !decl.ensures.is_empty() {
+            let mut result_env = local_env.clone();
+            result_env.insert("result".to_string(), Scheme::mono(ret_ty.clone()));
+            for ens in &decl.ensures {
+                let ty = self.infer(ens, &result_env)?;
+                self.unify(&ty, &Type::Bool, ens.span)?;
+            }
+        }
+        Ok(())
+    }
+
+    pub fn infer_expr_type(&mut self, expr: &Expr) -> Result<Type> {
+        let env = self.env.clone();
+        let ty = self.infer(expr, &env)?;
+        Ok(self.resolve(&ty))
+    }
+
+    fn resolve_ctor_name(&self, name: &str, span: Span) -> Result<String> {
+        if name.contains("::") {
+            if self.ctors.contains_key(name) {
+                Ok(name.to_string())
+            } else {
+                Err(Error::at(format!("unknown constructor `{}`", name), span))
+            }
+        } else if let Some(full) = self.short_ctors.get(name) {
+            Ok(full.clone())
+        } else if self.ambiguous_ctors.contains(name) {
+            Err(Error::at(
+                format!("constructor `{}` is ambiguous; qualify it with its enum name", name),
+                span,
+            ))
+        } else {
+            Err(Error::at(format!("unknown constructor `{}`", name), span))
+        }
+    }
+
+    fn infer(&mut self, expr: &Expr, env: &TypeEnv) -> Result<Type> {
+        match &expr.kind {
+            ExprKind::Int(_) => Ok(Type::Int),
+            ExprKind::Bool(_) => Ok(Type::Bool),
+            ExprKind::String(_) => Ok(Type::String),
+            ExprKind::Unit => Ok(Type::Unit),
+            ExprKind::Var(name) => {
+                let scheme = env
+                    .get(name)
+                    .ok_or_else(|| Error::at(format!("unbound variable `{}`", name), expr.span))?;
+                Ok(self.instantiate(scheme))
+            }
+            ExprKind::Lambda { param, body } => {
+                let arg_ty = self.fresh();
+                let mut bindings = Vec::new();
+                self.check_pattern(param, &arg_ty, &mut bindings)?;
+                let mut body_env = env.clone();
+                for (name, ty) in bindings {
+                    body_env.insert(name, Scheme::mono(ty));
+                }
+                let body_ty = self.infer(body, &body_env)?;
+                Ok(Type::fun(arg_ty, body_ty))
+            }
+            ExprKind::Call(callee, args) => {
+                let mut current = self.infer(callee, env)?;
+                if args.is_empty() {
+                    let ret = self.fresh();
+                    self.unify(&current, &Type::fun(Type::Unit, ret.clone()), expr.span)?;
+                    return Ok(ret);
+                }
+                for arg in args {
+                    let arg_ty = self.infer(arg, env)?;
+                    let ret = self.fresh();
+                    self.unify(&current, &Type::fun(arg_ty, ret.clone()), expr.span)?;
+                    current = ret;
+                }
+                Ok(current)
+            }
+            ExprKind::Block { stmts, tail } => {
+                let mut block_env = env.clone();
+                for stmt in stmts {
+                    match stmt {
+                        Stmt::Let {
+                            pattern,
+                            value,
+                            ty,
+                            rec,
+                            span,
+                        } => {
+                            if *rec {
+                                let name = match &pattern.kind {
+                                    PatternKind::Var(name) => name.clone(),
+                                    _ => {
+                                        return Err(Error::at(
+                                            "a recursive let binding must be a plain variable",
+                                            *span,
+                                        ))
+                                    }
+                                };
+                                let outer_env = block_env.clone();
+                                let t = self.fresh();
+                                let mut infer_env = outer_env.clone();
+                                infer_env.insert(name.clone(), Scheme::mono(t.clone()));
+                                let value_ty = self.infer(value, &infer_env)?;
+                                if let Some(te) = ty {
+                                    let ann = self.annotation_type(te, *span)?;
+                                    self.unify(&value_ty, &ann, *span)?;
+                                }
+                                self.unify(&value_ty, &t, *span)?;
+                                let scheme = self.generalize(&outer_env, &t);
+                                block_env.insert(name, scheme);
+                            } else {
+                                let value_ty = self.infer(value, &block_env)?;
+                                let final_ty = if let Some(te) = ty {
+                                    let ann = self.annotation_type(te, *span)?;
+                                    self.unify(&value_ty, &ann, *span)?;
+                                    ann
+                                } else {
+                                    value_ty
+                                };
+                                if let PatternKind::Var(name) = &pattern.kind {
+                                    let scheme = self.generalize(&block_env, &final_ty);
+                                    block_env.insert(name.clone(), scheme);
+                                } else {
+                                    let mut bindings = Vec::new();
+                                    self.check_pattern(pattern, &final_ty, &mut bindings)?;
+                                    for (name, bty) in bindings {
+                                        let scheme = self.generalize(&block_env, &bty);
+                                        block_env.insert(name, scheme);
+                                    }
+                                }
+                            }
+                        }
+                        Stmt::Expr(e) => {
+                            self.infer(e, &block_env)?;
+                        }
+                    }
+                }
+                if let Some(tail) = tail {
+                    self.infer(tail, &block_env)
+                } else {
+                    Ok(Type::Unit)
+                }
+            }
+            ExprKind::If {
+                cond,
+                then_branch,
+                else_branch,
+            } => {
+                let cond_ty = self.infer(cond, env)?;
+                self.unify(&cond_ty, &Type::Bool, cond.span)?;
+                let then_ty = self.infer(then_branch, env)?;
+                let else_ty = self.infer(else_branch, env)?;
+                self.unify(&then_ty, &else_ty, expr.span)?;
+                Ok(then_ty)
+            }
+            ExprKind::Match { scrutinee, arms } => {
+                let scrut_ty = self.infer(scrutinee, env)?;
+                let result_ty = self.fresh();
+                for arm in arms {
+                    let mut bindings = Vec::new();
+                    self.check_pattern(&arm.pattern, &scrut_ty, &mut bindings)?;
+                    let mut arm_env = env.clone();
+                    for (name, ty) in bindings {
+                        arm_env.insert(name, Scheme::mono(ty));
+                    }
+                    let body_ty = self.infer(&arm.body, &arm_env)?;
+                    self.unify(&result_ty, &body_ty, arm.span)?;
+                }
+                Ok(result_ty)
+            }
+            ExprKind::BinOp { op, left, right } => {
+                let lt = self.infer(left, env)?;
+                let rt = self.infer(right, env)?;
+                match op {
+                    BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Mod => {
+                        self.unify(&lt, &Type::Int, left.span)?;
+                        self.unify(&rt, &Type::Int, right.span)?;
+                        Ok(Type::Int)
+                    }
+                    BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => {
+                        self.unify(&lt, &Type::Int, left.span)?;
+                        self.unify(&rt, &Type::Int, right.span)?;
+                        Ok(Type::Bool)
+                    }
+                    BinOp::And | BinOp::Or => {
+                        self.unify(&lt, &Type::Bool, left.span)?;
+                        self.unify(&rt, &Type::Bool, right.span)?;
+                        Ok(Type::Bool)
+                    }
+                    BinOp::StrConcat => {
+                        self.unify(&lt, &Type::String, left.span)?;
+                        self.unify(&rt, &Type::String, right.span)?;
+                        Ok(Type::String)
+                    }
+                    BinOp::Eq | BinOp::Ne => {
+                        self.unify(&lt, &rt, expr.span)?;
+                        Ok(Type::Bool)
+                    }
+                }
+            }
+            ExprKind::Not(inner) => {
+                let ty = self.infer(inner, env)?;
+                self.unify(&ty, &Type::Bool, inner.span)?;
+                Ok(Type::Bool)
+            }
+            ExprKind::Neg(inner) => {
+                let ty = self.infer(inner, env)?;
+                self.unify(&ty, &Type::Int, inner.span)?;
+                Ok(Type::Int)
+            }
+            ExprKind::Tuple(elems) => {
+                let mut tys = Vec::new();
+                for e in elems {
+                    tys.push(self.infer(e, env)?);
+                }
+                Ok(Type::Tuple(tys))
+            }
+            ExprKind::Record { name, fields } => {
+                let info = self
+                    .structs
+                    .get(name)
+                    .cloned()
+                    .ok_or_else(|| Error::at(format!("unknown struct `{}`", name), expr.span))?;
+                let mut mapping = HashMap::new();
+                let mut args = Vec::new();
+                for (i, p) in info.params.iter().enumerate() {
+                    let fresh = self.fresh();
+                    mapping.insert(SCHEME_VAR_BASE + i, fresh.clone());
+                    args.push(fresh);
+                    let _ = p;
+                }
+                let mut seen = HashSet::new();
+                let mut provided = HashMap::new();
+                for (fname, fexpr) in fields {
+                    if !seen.insert(fname.clone()) {
+                        return Err(Error::at(
+                            format!("duplicate field `{}` in record literal", fname),
+                            fexpr.span,
+                        ));
+                    }
+                    provided.insert(fname.clone(), fexpr);
+                }
+                for (fname, fty) in &info.fields {
+                    let fexpr = provided.get(fname).ok_or_else(|| {
+                        Error::at(
+                            format!("missing field `{}` in `{}` record literal", fname, name),
+                            expr.span,
+                        )
+                    })?;
+                    let expected = substitute(fty, &mapping);
+                    let actual = self.infer(fexpr, env)?;
+                    self.unify(&actual, &expected, fexpr.span)?;
+                }
+                for fname in provided.keys() {
+                    if !info.fields.iter().any(|(n, _)| n == fname) {
+                        return Err(Error::at(
+                            format!("unknown field `{}` for struct `{}`", fname, name),
+                            expr.span,
+                        ));
+                    }
+                }
+                Ok(Type::Con(name.clone(), args))
+            }
+            ExprKind::Field { expr: inner, field } => {
+                let inner_ty_raw = self.infer(inner, env)?;
+                let inner_ty = self.resolve(&inner_ty_raw);
+                match field {
+                    FieldAccess::Name(fname) => match &inner_ty {
+                        Type::Con(sname, args) => {
+                            if let Some(info) = self.structs.get(sname).cloned() {
+                                let mut mapping = HashMap::new();
+                                for (i, a) in args.iter().enumerate() {
+                                    mapping.insert(SCHEME_VAR_BASE + i, a.clone());
+                                }
+                                if let Some((_, fty)) =
+                                    info.fields.iter().find(|(n, _)| n == fname)
+                                {
+                                    Ok(substitute(fty, &mapping))
+                                } else {
+                                    Err(Error::at(
+                                        format!("struct `{}` has no field `{}`", sname, fname),
+                                        expr.span,
+                                    ))
+                                }
+                            } else {
+                                Err(Error::at(
+                                    format!("type `{}` has no field `{}`", inner_ty.pretty(), fname),
+                                    expr.span,
+                                ))
+                            }
+                        }
+                        Type::Var(_) => Err(Error::at(
+                            format!(
+                                "cannot infer the type of this expression to access field `{}`",
+                                fname
+                            ),
+                            expr.span,
+                        )),
+                        _ => Err(Error::at(
+                            format!("type `{}` has no field `{}`", inner_ty.pretty(), fname),
+                            expr.span,
+                        )),
+                    },
+                    FieldAccess::Index(i) => match &inner_ty {
+                        Type::Tuple(elems) => elems.get(*i).cloned().ok_or_else(|| {
+                            Error::at(
+                                format!(
+                                    "tuple of length {} has no element `.{}`",
+                                    elems.len(),
+                                    i
+                                ),
+                                expr.span,
+                            )
+                        }),
+                        Type::Var(_) => Err(Error::at(
+                            format!("cannot infer the type of this expression for `.{}`", i),
+                            expr.span,
+                        )),
+                        _ => Err(Error::at(
+                            format!("type `{}` is not a tuple", inner_ty.pretty()),
+                            expr.span,
+                        )),
+                    },
+                }
+            }
+            ExprKind::Annotation { expr: inner, ty } => {
+                let ann_ty = self.annotation_type(ty, expr.span)?;
+                let actual = self.infer(inner, env)?;
+                self.unify(&actual, &ann_ty, expr.span)?;
+                Ok(ann_ty)
+            }
+        }
+    }
+
+    fn check_pattern(
+        &mut self,
+        pat: &Pattern,
+        expected: &Type,
+        bindings: &mut Vec<(String, Type)>,
+    ) -> Result<()> {
+        match &pat.kind {
+            PatternKind::Wildcard => Ok(()),
+            PatternKind::Var(name) => {
+                if bindings.iter().any(|(n, _)| n == name) {
+                    return Err(Error::at(
+                        format!("variable `{}` is bound more than once in pattern", name),
+                        pat.span,
+                    ));
+                }
+                bindings.push((name.clone(), expected.clone()));
+                Ok(())
+            }
+            PatternKind::Int(_) => self.unify(expected, &Type::Int, pat.span),
+            PatternKind::Bool(_) => self.unify(expected, &Type::Bool, pat.span),
+            PatternKind::String(_) => self.unify(expected, &Type::String, pat.span),
+            PatternKind::Unit => self.unify(expected, &Type::Unit, pat.span),
+            PatternKind::Tuple(ps) => {
+                let elem_tys: Vec<Type> = ps.iter().map(|_| self.fresh()).collect();
+                let tuple_ty = Type::Tuple(elem_tys.clone());
+                self.unify(expected, &tuple_ty, pat.span)?;
+                for (p, t) in ps.iter().zip(elem_tys.iter()) {
+                    self.check_pattern(p, t, bindings)?;
+                }
+                Ok(())
+            }
+            PatternKind::Ctor { name, args } => {
+                let full = self.resolve_ctor_name(name, pat.span)?;
+                let info = self.ctors.get(&full).cloned().ok_or_else(|| {
+                    Error::at(format!("unknown constructor `{}`", name), pat.span)
+                })?;
+                if args.len() != info.arity {
+                    return Err(Error::at(
+                        format!(
+                            "constructor `{}` expects {} argument{}, found {}",
+                            full,
+                            info.arity,
+                            if info.arity == 1 { "" } else { "s" },
+                            args.len()
+                        ),
+                        pat.span,
+                    ));
+                }
+                let ctor_ty = self.instantiate(&info.scheme);
+                let (arg_tys, result_ty) = self.decompose_fun(&ctor_ty, info.arity, pat.span)?;
+                self.unify(expected, &result_ty, pat.span)?;
+                for (p, t) in args.iter().zip(arg_tys.iter()) {
+                    self.check_pattern(p, t, bindings)?;
+                }
+                Ok(())
+            }
+            PatternKind::Annotated { pattern, ty } => {
+                let ann = self.annotation_type(ty, pat.span)?;
+                self.unify(expected, &ann, pat.span)?;
+                self.check_pattern(pattern, &ann, bindings)
+            }
+        }
+    }
+}
+
+impl Default for TypeChecker {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+fn substitute(ty: &Type, mapping: &HashMap<usize, Type>) -> Type {
+    match ty {
+        Type::Var(id) => mapping.get(id).cloned().unwrap_or_else(|| ty.clone()),
+        Type::Rigid(name) => Type::Rigid(name.clone()),
+        Type::Fun(a, b) => Type::fun(substitute(a, mapping), substitute(b, mapping)),
+        Type::Tuple(elems) => Type::Tuple(elems.iter().map(|t| substitute(t, mapping)).collect()),
+        Type::Con(name, args) => Type::Con(
+            name.clone(),
+            args.iter().map(|t| substitute(t, mapping)).collect(),
+        ),
+        other => other.clone(),
+    }
+}
+
+fn collect_free(ty: &Type, out: &mut HashSet<usize>) {
+    match ty {
+        Type::Var(id) => {
+            out.insert(*id);
+        }
+        Type::Rigid(_) => {}
+        Type::Fun(a, b) => {
+            collect_free(a, out);
+            collect_free(b, out);
+        }
+        Type::Tuple(elems) => {
+            for t in elems {
+                collect_free(t, out);
+            }
+        }
+        Type::Con(_, args) => {
+            for t in args {
+                collect_free(t, out);
+            }
+        }
+        _ => {}
+    }
+}

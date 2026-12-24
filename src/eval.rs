@@ -1,0 +1,888 @@
+use std::cell::RefCell;
+use std::collections::{HashMap, HashSet};
+use std::fmt;
+use std::rc::Rc;
+
+use crate::ast::*;
+use crate::error::{Error, Result};
+use crate::span::Span;
+
+#[derive(Clone)]
+pub enum Value {
+    Int(i64),
+    Bool(bool),
+    String(String),
+    Unit,
+    Tuple(Vec<Value>),
+    Data(String, Vec<Value>),
+    Record(String, Vec<(String, Value)>),
+    Closure(Rc<Closure>),
+    Function(Rc<UserFunction>),
+    Builtin(Rc<Builtin>),
+}
+
+pub struct Closure {
+    pub param: Pattern,
+    pub body: Expr,
+    pub env: Rc<EnvNode>,
+}
+
+pub struct UserFunction {
+    pub name: String,
+    pub arity: usize,
+    pub params: Vec<Pattern>,
+    pub collected: Vec<Value>,
+    pub body: Expr,
+    pub requires: Vec<Expr>,
+    pub ensures: Vec<Expr>,
+    pub env: Rc<EnvNode>,
+}
+
+pub struct Builtin {
+    pub name: String,
+    pub arity: usize,
+    pub args: Vec<Value>,
+    pub func: BuiltinFn,
+    pub ctor_name: Option<String>,
+}
+
+pub type BuiltinFn = fn(Vec<Value>) -> Result<Value>;
+
+pub struct EnvNode {
+    pub vars: RefCell<HashMap<String, Value>>,
+    pub parent: Option<Rc<EnvNode>>,
+}
+
+impl EnvNode {
+    pub fn new(parent: Option<Rc<EnvNode>>) -> Rc<EnvNode> {
+        Rc::new(EnvNode {
+            vars: RefCell::new(HashMap::new()),
+            parent,
+        })
+    }
+
+    pub fn define(&self, name: impl Into<String>, value: Value) {
+        self.vars.borrow_mut().insert(name.into(), value);
+    }
+
+    pub fn remove(&self, name: &str) {
+        self.vars.borrow_mut().remove(name);
+    }
+
+    pub fn lookup(&self, name: &str) -> Option<Value> {
+        if let Some(v) = self.vars.borrow().get(name) {
+            return Some(v.clone());
+        }
+        self.parent.as_ref().and_then(|p| p.lookup(name))
+    }
+}
+
+impl Value {
+    pub fn type_name(&self) -> &'static str {
+        match self {
+            Value::Int(_) => "Int",
+            Value::Bool(_) => "Bool",
+            Value::String(_) => "String",
+            Value::Unit => "Unit",
+            Value::Tuple(_) => "Tuple",
+            Value::Data(_, _) => "enum",
+            Value::Record(_, _) => "struct",
+            Value::Closure(_) | Value::Function(_) | Value::Builtin(_) => "function",
+        }
+    }
+
+    pub fn is_function(&self) -> bool {
+        matches!(
+            self,
+            Value::Closure(_) | Value::Function(_) | Value::Builtin(_)
+        )
+    }
+}
+
+impl fmt::Debug for Value {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}", format_value(self, true))
+    }
+}
+
+fn short_ctor_name(name: &str) -> &str {
+    name.rsplit("::").next().unwrap_or(name)
+}
+
+pub fn format_value(value: &Value, quote_strings: bool) -> String {
+    match value {
+        Value::Int(n) => n.to_string(),
+        Value::Bool(b) => b.to_string(),
+        Value::String(s) => {
+            if quote_strings {
+                format!("{:?}", s)
+            } else {
+                s.clone()
+            }
+        }
+        Value::Unit => "()".to_string(),
+        Value::Tuple(elems) => {
+            let inner = elems
+                .iter()
+                .map(|v| format_value(v, true))
+                .collect::<Vec<_>>()
+                .join(", ");
+            format!("({})", inner)
+        }
+        Value::Data(name, fields) => {
+            if name == "List::Nil" && fields.is_empty() {
+                return "[]".to_string();
+            }
+            if name == "List::Cons" && fields.len() == 2 {
+                let mut elems = Vec::new();
+                let mut current = value;
+                loop {
+                    match current {
+                        Value::Data(n, fs) if n == "List::Cons" && fs.len() == 2 => {
+                            elems.push(format_value(&fs[0], true));
+                            current = &fs[1];
+                        }
+                        Value::Data(n, fs) if n == "List::Nil" && fs.is_empty() => break,
+                        other => {
+                            let rest = format_value(other, true);
+                            return format!("[{} | {}]", elems.join(", "), rest);
+                        }
+                    }
+                }
+                return format!("[{}]", elems.join(", "));
+            }
+            if fields.is_empty() {
+                short_ctor_name(name).to_string()
+            } else {
+                let args = fields
+                    .iter()
+                    .map(|v| format_value(v, true))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                format!("{}({})", short_ctor_name(name), args)
+            }
+        }
+        Value::Record(name, fields) => {
+            if fields.is_empty() {
+                format!("{} {{}}", name)
+            } else {
+                let inner = fields
+                    .iter()
+                    .map(|(n, v)| format!("{}: {}", n, format_value(v, true)))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                format!("{} {{ {} }}", name, inner)
+            }
+        }
+        Value::Closure(_) => "<function>".to_string(),
+        Value::Function(f) => {
+            if f.collected.is_empty() {
+                format!("<fn {}>", f.name)
+            } else {
+                format!("<partial {}>", f.name)
+            }
+        }
+        Value::Builtin(b) => {
+            if b.args.is_empty() {
+                format!("<builtin {}>", b.name)
+            } else {
+                format!("<partial {}>", b.name)
+            }
+        }
+    }
+}
+
+pub fn values_equal(a: &Value, b: &Value) -> bool {
+    match (a, b) {
+        (Value::Int(x), Value::Int(y)) => x == y,
+        (Value::Bool(x), Value::Bool(y)) => x == y,
+        (Value::String(x), Value::String(y)) => x == y,
+        (Value::Unit, Value::Unit) => true,
+        (Value::Tuple(xs), Value::Tuple(ys)) => {
+            xs.len() == ys.len() && xs.iter().zip(ys.iter()).all(|(x, y)| values_equal(x, y))
+        }
+        (Value::Data(n1, fs1), Value::Data(n2, fs2)) => {
+            n1 == n2
+                && fs1.len() == fs2.len()
+                && fs1.iter().zip(fs2.iter()).all(|(x, y)| values_equal(x, y))
+        }
+        (Value::Record(n1, fs1), Value::Record(n2, fs2)) => {
+            n1 == n2
+                && fs1.len() == fs2.len()
+                && fs1
+                    .iter()
+                    .zip(fs2.iter())
+                    .all(|((n1, v1), (n2, v2))| n1 == n2 && values_equal(v1, v2))
+        }
+        (Value::Closure(x), Value::Closure(y)) => Rc::ptr_eq(x, y),
+        (Value::Function(x), Value::Function(y)) => Rc::ptr_eq(x, y),
+        (Value::Builtin(x), Value::Builtin(y)) => Rc::ptr_eq(x, y),
+        _ => false,
+    }
+}
+
+pub struct Evaluator {
+    pub top: Rc<EnvNode>,
+    pub depth: usize,
+    pub max_depth: usize,
+    pub short_ctors: HashMap<String, String>,
+    pub ambiguous_ctors: HashSet<String>,
+    pub struct_fields: HashMap<String, Vec<String>>,
+}
+
+impl Evaluator {
+    pub fn new() -> Self {
+        let top = EnvNode::new(None);
+        let ev = Evaluator {
+            top,
+            depth: 0,
+            max_depth: 2_000,
+            short_ctors: HashMap::new(),
+            ambiguous_ctors: HashSet::new(),
+            struct_fields: HashMap::new(),
+        };
+        crate::builtins::install_builtins(&ev.top);
+        ev
+    }
+
+    pub fn push_scope(&mut self) {
+        self.top = EnvNode::new(Some(self.top.clone()));
+    }
+
+    fn install_ctor(&mut self, canonical: &str, short: &str, arity: usize) {
+        let value = if arity == 0 {
+            Value::Data(canonical.to_string(), Vec::new())
+        } else {
+            Value::Builtin(Rc::new(Builtin {
+                name: canonical.to_string(),
+                arity,
+                args: Vec::new(),
+                func: |_| Err(Error::new("internal error: constructor called directly")),
+                ctor_name: Some(canonical.to_string()),
+            }))
+        };
+        self.top.define(canonical.to_string(), value.clone());
+        if self.ambiguous_ctors.contains(short) {
+            return;
+        }
+        if let Some(existing) = self.short_ctors.get(short) {
+            if existing != canonical {
+                self.ambiguous_ctors.insert(short.to_string());
+                self.short_ctors.remove(short);
+                self.top.remove(short);
+            }
+        } else {
+            self.short_ctors.insert(short.to_string(), canonical.to_string());
+            self.top.define(short.to_string(), value);
+        }
+    }
+
+    pub fn install_type_decls(&mut self, enums: &[&EnumDecl], structs: &[&StructDecl]) {
+        for e in enums {
+            for v in &e.variants {
+                let canonical = format!("{}::{}", e.name, v.name);
+                self.install_ctor(&canonical, &v.name, v.fields.len());
+            }
+        }
+        for s in structs {
+            self.struct_fields.insert(
+                s.name.clone(),
+                s.fields.iter().map(|f| f.name.clone()).collect(),
+            );
+        }
+    }
+
+    pub fn install_fn(&mut self, decl: &FnDecl) {
+        let (arity, params) = if decl.params.is_empty() {
+            (
+                1usize,
+                vec![Pattern::new(PatternKind::Unit, decl.span)],
+            )
+        } else {
+            (
+                decl.params.len(),
+                decl.params.iter().map(|p| p.pattern.clone()).collect(),
+            )
+        };
+        let func = UserFunction {
+            name: decl.name.clone(),
+            arity,
+            params,
+            collected: Vec::new(),
+            body: decl.body.clone(),
+            requires: decl.requires.clone(),
+            ensures: decl.ensures.clone(),
+            env: self.top.clone(),
+        };
+        self.top
+            .define(decl.name.clone(), Value::Function(Rc::new(func)));
+    }
+
+    pub fn eval_const(&mut self, decl: &ConstDecl) -> Result<Value> {
+        let env = self.top.clone();
+        let value = self.eval(&decl.value, &env)?;
+        self.top.define(decl.name.clone(), value.clone());
+        Ok(value)
+    }
+
+    pub fn install_program(&mut self, program: &Program) -> Result<()> {
+        let mut enums = Vec::new();
+        let mut structs = Vec::new();
+        let mut fns = Vec::new();
+        let mut consts = Vec::new();
+        for decl in &program.decls {
+            match decl {
+                Decl::Enum(e) => enums.push(e),
+                Decl::Struct(s) => structs.push(s),
+                Decl::Fn(f) => fns.push(f),
+                Decl::Const(c) => consts.push(c),
+            }
+        }
+        self.install_type_decls(&enums, &structs);
+        for f in fns {
+            self.install_fn(f);
+        }
+        for c in consts {
+            self.eval_const(c)?;
+        }
+        Ok(())
+    }
+
+    pub fn call_main(&mut self) -> Result<Value> {
+        match self.top.lookup("main") {
+            None => Ok(Value::Unit),
+            Some(v) => {
+                if v.is_function() {
+                    self.apply(v, Value::Unit, Span::default())
+                } else {
+                    Ok(v)
+                }
+            }
+        }
+    }
+
+    pub fn eval_expr_in_top(&mut self, expr: &Expr) -> Result<Value> {
+        let env = self.top.clone();
+        self.eval(expr, &env)
+    }
+
+    fn canonical_ctor(&self, name: &str) -> String {
+        if name.contains("::") {
+            name.to_string()
+        } else {
+            self.short_ctors
+                .get(name)
+                .cloned()
+                .unwrap_or_else(|| name.to_string())
+        }
+    }
+
+    pub fn match_pattern(
+        &self,
+        pat: &Pattern,
+        value: &Value,
+        bindings: &mut HashMap<String, Value>,
+    ) -> bool {
+        match &pat.kind {
+            PatternKind::Wildcard => true,
+            PatternKind::Var(name) => {
+                bindings.insert(name.clone(), value.clone());
+                true
+            }
+            PatternKind::Int(n) => matches!(value, Value::Int(v) if v == n),
+            PatternKind::Bool(b) => matches!(value, Value::Bool(v) if v == b),
+            PatternKind::String(s) => matches!(value, Value::String(v) if v == s),
+            PatternKind::Unit => matches!(value, Value::Unit),
+            PatternKind::Tuple(ps) => match value {
+                Value::Tuple(vs) if ps.len() == vs.len() => ps
+                    .iter()
+                    .zip(vs.iter())
+                    .all(|(p, v)| self.match_pattern(p, v, bindings)),
+                _ => false,
+            },
+            PatternKind::Ctor { name, args } => {
+                let canonical = self.canonical_ctor(name);
+                match value {
+                    Value::Data(vname, fields)
+                        if *vname == canonical && fields.len() == args.len() =>
+                    {
+                        args.iter()
+                            .zip(fields.iter())
+                            .all(|(p, v)| self.match_pattern(p, v, bindings))
+                    }
+                    _ => false,
+                }
+            }
+            PatternKind::Annotated { pattern, .. } => self.match_pattern(pattern, value, bindings),
+        }
+    }
+
+    fn eval(&mut self, expr: &Expr, env: &Rc<EnvNode>) -> Result<Value> {
+        match &expr.kind {
+            ExprKind::Int(n) => Ok(Value::Int(*n)),
+            ExprKind::Bool(b) => Ok(Value::Bool(*b)),
+            ExprKind::String(s) => Ok(Value::String(s.clone())),
+            ExprKind::Unit => Ok(Value::Unit),
+            ExprKind::Var(name) => env
+                .lookup(name)
+                .ok_or_else(|| Error::at(format!("unbound variable `{}`", name), expr.span)),
+            ExprKind::Lambda { param, body } => Ok(Value::Closure(Rc::new(Closure {
+                param: param.clone(),
+                body: (**body).clone(),
+                env: env.clone(),
+            }))),
+            ExprKind::Call(callee, args) => {
+                let mut fv = self.eval(callee, env)?;
+                for arg in args {
+                    let av = self.eval(arg, env)?;
+                    fv = self.apply(fv, av, expr.span)?;
+                }
+                Ok(fv)
+            }
+            ExprKind::Block { stmts, tail } => {
+                let mut current_env = env.clone();
+                for stmt in stmts {
+                    match stmt {
+                        Stmt::Let {
+                            pattern,
+                            value,
+                            ty: _,
+                            rec,
+                            span,
+                        } => {
+                            if *rec {
+                                let frame = EnvNode::new(Some(current_env.clone()));
+                                let v = self.eval(value, &frame)?;
+                                match &pattern.kind {
+                                    PatternKind::Var(name) => {
+                                        frame.define(name.clone(), v);
+                                    }
+                                    _ => {
+                                        return Err(Error::at(
+                                            "recursive let binding must be a variable",
+                                            *span,
+                                        ))
+                                    }
+                                }
+                                current_env = frame;
+                            } else {
+                                let v = self.eval(value, &current_env)?;
+                                let mut bindings = HashMap::new();
+                                if !self.match_pattern(pattern, &v, &mut bindings) {
+                                    return Err(Error::at(
+                                        format!(
+                                            "let pattern did not match {}",
+                                            format_value(&v, true)
+                                        ),
+                                        *span,
+                                    ));
+                                }
+                                let frame = EnvNode::new(Some(current_env.clone()));
+                                for (name, val) in bindings {
+                                    frame.define(name, val);
+                                }
+                                current_env = frame;
+                            }
+                        }
+                        Stmt::Expr(e) => {
+                            self.eval(e, &current_env)?;
+                        }
+                    }
+                }
+                if let Some(tail) = tail {
+                    self.eval(tail, &current_env)
+                } else {
+                    Ok(Value::Unit)
+                }
+            }
+            ExprKind::If {
+                cond,
+                then_branch,
+                else_branch,
+            } => match self.eval(cond, env)? {
+                Value::Bool(true) => self.eval(then_branch, env),
+                Value::Bool(false) => self.eval(else_branch, env),
+                other => Err(Error::at(
+                    format!("if condition must be Bool, found {}", other.type_name()),
+                    cond.span,
+                )),
+            },
+            ExprKind::Match { scrutinee, arms } => {
+                let value = self.eval(scrutinee, env)?;
+                for arm in arms {
+                    let mut bindings = HashMap::new();
+                    if self.match_pattern(&arm.pattern, &value, &mut bindings) {
+                        let frame = EnvNode::new(Some(env.clone()));
+                        for (name, val) in bindings {
+                            frame.define(name, val);
+                        }
+                        return self.eval(&arm.body, &frame);
+                    }
+                }
+                Err(Error::at(
+                    format!(
+                        "non-exhaustive match: no pattern matched {}",
+                        format_value(&value, true)
+                    ),
+                    expr.span,
+                ))
+            }
+            ExprKind::BinOp { op, left, right } => {
+                self.eval_binop(*op, left, right, env, expr.span)
+            }
+            ExprKind::Not(inner) => match self.eval(inner, env)? {
+                Value::Bool(b) => Ok(Value::Bool(!b)),
+                other => Err(Error::at(
+                    format!("`!` expects Bool, found {}", other.type_name()),
+                    expr.span,
+                )),
+            },
+            ExprKind::Neg(inner) => match self.eval(inner, env)? {
+                Value::Int(n) => n
+                    .checked_neg()
+                    .map(Value::Int)
+                    .ok_or_else(|| Error::at("integer overflow in negation", expr.span)),
+                other => Err(Error::at(
+                    format!("negation expects Int, found {}", other.type_name()),
+                    expr.span,
+                )),
+            },
+            ExprKind::Tuple(elems) => {
+                let mut vals = Vec::new();
+                for e in elems {
+                    vals.push(self.eval(e, env)?);
+                }
+                Ok(Value::Tuple(vals))
+            }
+            ExprKind::Record { name, fields } => {
+                let order = self
+                    .struct_fields
+                    .get(name)
+                    .cloned()
+                    .ok_or_else(|| Error::at(format!("unknown struct `{}`", name), expr.span))?;
+                let mut provided = HashMap::new();
+                for (fname, fexpr) in fields {
+                    let v = self.eval(fexpr, env)?;
+                    provided.insert(fname.clone(), v);
+                }
+                let mut ordered = Vec::new();
+                for fname in order {
+                    let v = provided.remove(&fname).ok_or_else(|| {
+                        Error::at(
+                            format!("missing field `{}` for struct `{}`", fname, name),
+                            expr.span,
+                        )
+                    })?;
+                    ordered.push((fname, v));
+                }
+                Ok(Value::Record(name.clone(), ordered))
+            }
+            ExprKind::Field { expr: inner, field } => {
+                let value = self.eval(inner, env)?;
+                match field {
+                    FieldAccess::Name(fname) => match value {
+                        Value::Record(sname, fields) => fields
+                            .into_iter()
+                            .find(|(n, _)| n == fname)
+                            .map(|(_, v)| v)
+                            .ok_or_else(|| {
+                                Error::at(
+                                    format!("struct `{}` has no field `{}`", sname, fname),
+                                    expr.span,
+                                )
+                            }),
+                        other => Err(Error::at(
+                            format!("cannot access field `{}` on {}", fname, other.type_name()),
+                            expr.span,
+                        )),
+                    },
+                    FieldAccess::Index(i) => match value {
+                        Value::Tuple(mut vals) => {
+                            if *i < vals.len() {
+                                Ok(vals.swap_remove(*i))
+                            } else {
+                                Err(Error::at(
+                                    format!("tuple index .{} out of range", i),
+                                    expr.span,
+                                ))
+                            }
+                        }
+                        other => Err(Error::at(
+                            format!("cannot access tuple index .{} on {}", i, other.type_name()),
+                            expr.span,
+                        )),
+                    },
+                }
+            }
+            ExprKind::Annotation { expr: inner, .. } => self.eval(inner, env),
+        }
+    }
+
+    fn eval_binop(
+        &mut self,
+        op: BinOp,
+        left: &Expr,
+        right: &Expr,
+        env: &Rc<EnvNode>,
+        span: Span,
+    ) -> Result<Value> {
+        if matches!(op, BinOp::And | BinOp::Or) {
+            let lv = self.eval(left, env)?;
+            let lb = match lv {
+                Value::Bool(b) => b,
+                other => {
+                    return Err(Error::at(
+                        format!(
+                            "operator `{}` expects Bool, found {}",
+                            op.symbol(),
+                            other.type_name()
+                        ),
+                        left.span,
+                    ))
+                }
+            };
+            return match (op, lb) {
+                (BinOp::And, false) => Ok(Value::Bool(false)),
+                (BinOp::Or, true) => Ok(Value::Bool(true)),
+                _ => match self.eval(right, env)? {
+                    Value::Bool(rb) => Ok(Value::Bool(rb)),
+                    other => Err(Error::at(
+                        format!(
+                            "operator `{}` expects Bool, found {}",
+                            op.symbol(),
+                            other.type_name()
+                        ),
+                        right.span,
+                    )),
+                },
+            };
+        }
+
+        let lv = self.eval(left, env)?;
+        let rv = self.eval(right, env)?;
+        match op {
+            BinOp::Eq => Ok(Value::Bool(values_equal(&lv, &rv))),
+            BinOp::Ne => Ok(Value::Bool(!values_equal(&lv, &rv))),
+            BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Mod => {
+                let a = expect_int(&lv, op, left.span)?;
+                let b = expect_int(&rv, op, right.span)?;
+                let result = match op {
+                    BinOp::Add => a.checked_add(b),
+                    BinOp::Sub => a.checked_sub(b),
+                    BinOp::Mul => a.checked_mul(b),
+                    BinOp::Div => {
+                        if b == 0 {
+                            return Err(Error::at("division by zero", span));
+                        }
+                        a.checked_div(b)
+                    }
+                    BinOp::Mod => {
+                        if b == 0 {
+                            return Err(Error::at("remainder by zero", span));
+                        }
+                        a.checked_rem(b)
+                    }
+                    _ => unreachable!(),
+                };
+                result
+                    .map(Value::Int)
+                    .ok_or_else(|| Error::at("integer overflow", span))
+            }
+            BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => {
+                let a = expect_int(&lv, op, left.span)?;
+                let b = expect_int(&rv, op, right.span)?;
+                let r = match op {
+                    BinOp::Lt => a < b,
+                    BinOp::Le => a <= b,
+                    BinOp::Gt => a > b,
+                    BinOp::Ge => a >= b,
+                    _ => unreachable!(),
+                };
+                Ok(Value::Bool(r))
+            }
+            BinOp::StrConcat => match (&lv, &rv) {
+                (Value::String(a), Value::String(b)) => Ok(Value::String(format!("{}{}", a, b))),
+                _ => Err(Error::at(
+                    format!(
+                        "operator `++` expects String, found {} and {}",
+                        lv.type_name(),
+                        rv.type_name()
+                    ),
+                    span,
+                )),
+            },
+            BinOp::And | BinOp::Or => unreachable!(),
+        }
+    }
+
+    pub fn apply(&mut self, func: Value, arg: Value, span: Span) -> Result<Value> {
+        match func {
+            Value::Closure(clos) => {
+                let mut bindings = HashMap::new();
+                if !self.match_pattern(&clos.param, &arg, &mut bindings) {
+                    return Err(Error::at(
+                        format!(
+                            "function argument pattern did not match {}",
+                            format_value(&arg, true)
+                        ),
+                        span,
+                    ));
+                }
+                let frame = EnvNode::new(Some(clos.env.clone()));
+                for (name, val) in bindings {
+                    frame.define(name, val);
+                }
+                if self.depth >= self.max_depth {
+                    return Err(Error::at(
+                        "recursion depth limit exceeded (possible infinite recursion)",
+                        span,
+                    ));
+                }
+                self.depth += 1;
+                let result = self.eval(&clos.body, &frame);
+                self.depth -= 1;
+                result
+            }
+            Value::Function(f) => {
+                let mut collected = f.collected.clone();
+                collected.push(arg);
+                if collected.len() < f.arity {
+                    let partial = UserFunction {
+                        name: f.name.clone(),
+                        arity: f.arity,
+                        params: f.params.clone(),
+                        collected,
+                        body: f.body.clone(),
+                        requires: f.requires.clone(),
+                        ensures: f.ensures.clone(),
+                        env: f.env.clone(),
+                    };
+                    return Ok(Value::Function(Rc::new(partial)));
+                }
+                let frame = EnvNode::new(Some(f.env.clone()));
+                for (param, value) in f.params.iter().zip(collected.iter()) {
+                    let mut bindings = HashMap::new();
+                    if !self.match_pattern(param, value, &mut bindings) {
+                        return Err(Error::at(
+                            format!(
+                                "argument pattern of `{}` did not match {}",
+                                f.name,
+                                format_value(value, true)
+                            ),
+                            span,
+                        ));
+                    }
+                    for (name, val) in bindings {
+                        frame.define(name, val);
+                    }
+                }
+                for req in &f.requires {
+                    match self.eval(req, &frame)? {
+                        Value::Bool(true) => {}
+                        Value::Bool(false) => {
+                            return Err(Error::at(
+                                format!("requires clause failed in `{}`", f.name),
+                                req.span,
+                            ))
+                        }
+                        other => {
+                            return Err(Error::at(
+                                format!(
+                                    "requires clause must be Bool, found {}",
+                                    other.type_name()
+                                ),
+                                req.span,
+                            ))
+                        }
+                    }
+                }
+                if self.depth >= self.max_depth {
+                    return Err(Error::at(
+                        "recursion depth limit exceeded (possible infinite recursion)",
+                        span,
+                    ));
+                }
+                self.depth += 1;
+                let result = self.eval(&f.body, &frame);
+                self.depth -= 1;
+                let result = result?;
+                if !f.ensures.is_empty() {
+                    let result_frame = EnvNode::new(Some(frame.clone()));
+                    result_frame.define("result", result.clone());
+                    for ens in &f.ensures {
+                        match self.eval(ens, &result_frame)? {
+                            Value::Bool(true) => {}
+                            Value::Bool(false) => {
+                                return Err(Error::at(
+                                    format!("ensures clause failed in `{}`", f.name),
+                                    ens.span,
+                                ))
+                            }
+                            other => {
+                                return Err(Error::at(
+                                    format!(
+                                        "ensures clause must be Bool, found {}",
+                                        other.type_name()
+                                    ),
+                                    ens.span,
+                                ))
+                            }
+                        }
+                    }
+                }
+                Ok(result)
+            }
+            Value::Builtin(b) => {
+                let mut args = b.args.clone();
+                args.push(arg);
+                if args.len() == b.arity {
+                    if let Some(ctor) = &b.ctor_name {
+                        Ok(Value::Data(ctor.clone(), args))
+                    } else {
+                        (b.func)(args)
+                    }
+                } else if args.len() > b.arity {
+                    Err(Error::at(
+                        format!("builtin `{}` received too many arguments", b.name),
+                        span,
+                    ))
+                } else {
+                    Ok(Value::Builtin(Rc::new(Builtin {
+                        name: b.name.clone(),
+                        arity: b.arity,
+                        args,
+                        func: b.func,
+                        ctor_name: b.ctor_name.clone(),
+                    })))
+                }
+            }
+            other => Err(Error::at(
+                format!(
+                    "cannot apply value of type {} as a function",
+                    other.type_name()
+                ),
+                span,
+            )),
+        }
+    }
+}
+
+impl Default for Evaluator {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+fn expect_int(value: &Value, op: BinOp, span: Span) -> Result<i64> {
+    match value {
+        Value::Int(n) => Ok(*n),
+        other => Err(Error::at(
+            format!(
+                "operator `{}` expects Int, found {}",
+                op.symbol(),
+                other.type_name()
+            ),
+            span,
+        )),
+    }
+}

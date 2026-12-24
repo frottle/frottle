@@ -1,0 +1,270 @@
+// Frottle standard prelude.
+
+pub enum List<T> {
+    Nil,
+    Cons(T, List<T>),
+}
+
+pub enum Option<T> {
+    None,
+    Some(T),
+}
+
+pub enum Result<E, T> {
+    Err(E),
+    Ok(T),
+}
+
+pub fn id<T>(x: T) -> T {
+    x
+}
+
+pub fn constant<T, U>(x: T, _y: U) -> T {
+    x
+}
+
+pub fn compose<A, B, C>(f: fn(B) -> C, g: fn(A) -> B, x: A) -> C {
+    f(g(x))
+}
+
+pub fn flip<A, B, C>(f: fn(A, B) -> C, x: B, y: A) -> C {
+    f(y, x)
+}
+
+pub fn fst<A, B>(p: (A, B)) -> A {
+    match p {
+        (a, _) => a,
+    }
+}
+
+pub fn snd<A, B>(p: (A, B)) -> B {
+    match p {
+        (_, b) => b,
+    }
+}
+
+#[total]
+pub fn length<T>(xs: List<T>) -> Int {
+    match xs {
+        Nil => 0,
+        Cons(_, rest) => 1 + length(rest),
+    }
+}
+
+pub fn map<T, U>(f: fn(T) -> U, xs: List<T>) -> List<U> {
+    match xs {
+        Nil => Nil,
+        Cons(x, rest) => Cons(f(x), map(f, rest)),
+    }
+}
+
+pub fn filter<T>(p: fn(T) -> Bool, xs: List<T>) -> List<T> {
+    match xs {
+        Nil => Nil,
+        Cons(x, rest) => if p(x) { Cons(x, filter(p, rest)) } else { filter(p, rest) },
+    }
+}
+
+pub fn foldl<A, B>(f: fn(B, A) -> B, acc: B, xs: List<A>) -> B {
+    match xs {
+        Nil => acc,
+        Cons(x, rest) => foldl(f, f(acc, x), rest),
+    }
+}
+
+pub fn foldr<A, B>(f: fn(A, B) -> B, acc: B, xs: List<A>) -> B {
+    match xs {
+        Nil => acc,
+        Cons(x, rest) => f(x, foldr(f, acc, rest)),
+    }
+}
+
+pub fn append<T>(xs: List<T>, ys: List<T>) -> List<T> {
+    match xs {
+        Nil => ys,
+        Cons(x, rest) => Cons(x, append(rest, ys)),
+    }
+}
+
+pub fn reverse<T>(xs: List<T>) -> List<T> {
+    foldl(|acc: List<T>, x: T| Cons(x, acc), Nil, xs)
+}
+
+pub fn head<T>(xs: List<T>) -> Option<T> {
+    match xs {
+        Nil => None,
+        Cons(x, _) => Some(x),
+    }
+}
+
+pub fn tail<T>(xs: List<T>) -> Option<List<T>> {
+    match xs {
+        Nil => None,
+        Cons(_, rest) => Some(rest),
+    }
+}
+
+pub fn zip<A, B>(xs: List<A>, ys: List<B>) -> List<(A, B)> {
+    match xs {
+        Nil => Nil,
+        Cons(x, xr) => match ys {
+            Nil => Nil,
+            Cons(y, yr) => Cons((x, y), zip(xr, yr)),
+        },
+    }
+}
+
+pub fn take<T>(n: Int, xs: List<T>) -> List<T> {
+    if n <= 0 {
+        Nil
+    } else {
+        match xs {
+            Nil => Nil,
+            Cons(x, rest) => Cons(x, take(n - 1, rest)),
+        }
+    }
+}
+
+pub fn drop<T>(n: Int, xs: List<T>) -> List<T> {
+    if n <= 0 {
+        xs
+    } else {
+        match xs {
+            Nil => Nil,
+            Cons(_, rest) => drop(n - 1, rest),
+        }
+    }
+}
+
+pub fn takeWhile<T>(p: fn(T) -> Bool, xs: List<T>) -> List<T> {
+    match xs {
+        Nil => Nil,
+        Cons(x, rest) => if p(x) { Cons(x, takeWhile(p, rest)) } else { Nil },
+    }
+}
+
+pub fn dropWhile<T>(p: fn(T) -> Bool, xs: List<T>) -> List<T> {
+    match xs {
+        Nil => Nil,
+        Cons(x, rest) => if p(x) { dropWhile(p, rest) } else { Cons(x, rest) },
+    }
+}
+
+pub fn any<T>(p: fn(T) -> Bool, xs: List<T>) -> Bool {
+    match xs {
+        Nil => false,
+        Cons(x, rest) => if p(x) { true } else { any(p, rest) },
+    }
+}
+
+pub fn all<T>(p: fn(T) -> Bool, xs: List<T>) -> Bool {
+    match xs {
+        Nil => true,
+        Cons(x, rest) => if p(x) { all(p, rest) } else { false },
+    }
+}
+
+pub fn elem<T>(x: T, xs: List<T>) -> Bool {
+    match xs {
+        Nil => false,
+        Cons(y, rest) => if x == y { true } else { elem(x, rest) },
+    }
+}
+
+pub fn find<T>(p: fn(T) -> Bool, xs: List<T>) -> Option<T> {
+    match xs {
+        Nil => None,
+        Cons(x, rest) => if p(x) { Some(x) } else { find(p, rest) },
+    }
+}
+
+pub fn concat<T>(xss: List<List<T>>) -> List<T> {
+    match xss {
+        Nil => Nil,
+        Cons(xs, rest) => append(xs, concat(rest)),
+    }
+}
+
+pub fn concatMap<A, B>(f: fn(A) -> List<B>, xs: List<A>) -> List<B> {
+    concat(map(f, xs))
+}
+
+pub fn rangeFrom(lo: Int, hi: Int) -> List<Int> {
+    if lo > hi { Nil } else { Cons(lo, rangeFrom(lo + 1, hi)) }
+}
+
+pub fn range(lo: Int, hi: Int) -> List<Int> {
+    rangeFrom(lo, hi)
+}
+
+pub fn repeat<T>(x: T, n: Int) -> List<T> {
+    if n <= 0 { Nil } else { Cons(x, repeat(x, n - 1)) }
+}
+
+pub fn iterate<T>(f: fn(T) -> T, x: T, n: Int) -> List<T> {
+    if n <= 0 { Nil } else { Cons(x, iterate(f, f(x), n - 1)) }
+}
+
+pub fn even(n: Int) -> Bool {
+    n % 2 == 0
+}
+
+pub fn odd(n: Int) -> Bool {
+    n % 2 != 0
+}
+
+pub fn abs(n: Int) -> Int {
+    if n < 0 { -n } else { n }
+}
+
+pub fn max(a: Int, b: Int) -> Int {
+    if a > b { a } else { b }
+}
+
+pub fn min(a: Int, b: Int) -> Int {
+    if a < b { a } else { b }
+}
+
+pub fn succ(n: Int) -> Int {
+    n + 1
+}
+
+pub fn pred(n: Int) -> Int {
+    n - 1
+}
+
+pub fn optionMap<T, U>(f: fn(T) -> U, o: Option<T>) -> Option<U> {
+    match o {
+        None => None,
+        Some(x) => Some(f(x)),
+    }
+}
+
+pub fn optionBind<T, U>(o: Option<T>, f: fn(T) -> Option<U>) -> Option<U> {
+    match o {
+        None => None,
+        Some(x) => f(x),
+    }
+}
+
+pub fn resultMap<E, T, U>(f: fn(T) -> U, r: Result<E, T>) -> Result<E, U> {
+    match r {
+        Err(e) => Err(e),
+        Ok(x) => Ok(f(x)),
+    }
+}
+
+pub fn lookup<K, V>(key: K, pairs: List<(K, V)>) -> Option<V> {
+    match pairs {
+        Nil => None,
+        Cons((k, v), rest) => if k == key { Some(v) } else { lookup(key, rest) },
+    }
+}
+
+pub fn sum(xs: List<Int>) -> Int {
+    foldl(|acc: Int, x: Int| acc + x, 0, xs)
+}
+
+pub fn product(xs: List<Int>) -> Int {
+    foldl(|acc: Int, x: Int| acc * x, 1, xs)
+}

@@ -1,0 +1,50 @@
+// A smoke test for Frottle.
+
+enum Tree<T> {
+    Leaf,
+    Node(Tree<T>, T, Tree<T>),
+}
+
+struct Point {
+    x: Int,
+    y: Int,
+}
+
+fn add(a: Int, b: Int) -> Int {
+    a + b
+}
+
+#[total]
+fn fact(n: Int) -> Int
+    requires { n >= 0 }
+    ensures { result >= 1 }
+{
+    if n <= 1 { 1 } else { n * fact(n - 1) }
+}
+
+fn treeSize<T>(t: Tree<T>) -> Int {
+    match t {
+        Leaf => 0,
+        Node(l, _, r) => 1 + treeSize(l) + treeSize(r),
+    }
+}
+
+fn makePoint(x: Int, y: Int) -> Point {
+    Point { x: x, y: y }
+}
+
+fn distSquared(p: Point) -> Int {
+    p.x * p.x + p.y * p.y
+}
+
+fn main() {
+    let p = makePoint(3, 4);
+    let t = Node(Leaf, 42, Leaf);
+    let double = |x: Int| x * 2;
+    println("fact(5) = " ++ intToStr(fact(5)));
+    println("add(2, 3) = " ++ intToStr(add(2, 3)));
+    println("point = " ++ show(p) ++ ", dist^2 = " ++ intToStr(distSquared(p)));
+    println("treeSize = " ++ intToStr(treeSize(t)));
+    println("mapped = " ++ show(map(double, [1, 2, 3])));
+    println("double via partial = " ++ show(map(add(10), [1, 2, 3])));
+}
