@@ -293,7 +293,8 @@ diff vs normal memory updates, and float math:
   packages: `frinter`, base packages, Python-inspired rewrites, `podman`,
   `maps`, `ml`, `surf` (HTTPS-capable text browser), `wasm` (Frottle-to-WASM
   compiler), `postgres` (relational DB with JSON persistence), `csv`,
-  `statistics`, and `regex`.
+  `statistics`, `regex`, `diffbank`, and `diffkv` (original diff-memory
+  showcase packages).
 
 ## Imports
 
