@@ -341,6 +341,30 @@ diff vs normal memory updates, and float math:
 ./bootstrap/frottle-seed run selfhost/frottle.fr examples/benchmark.fr
 ```
 
+## Full-stack example site (Frottle Notes)
+
+`frottle/frackages` includes `site`, a complete notes app built entirely in
+Frottle on top of `flask`, `postgres`, and `json`: server-rendered HTML pages
+with forms plus a JSON CRUD API, persisted through the postgres package.
+
+```sh
+# Run directly from a checkout:
+FROTTLE_PATH=.repos/frackages/packages \
+  ./bootstrap/frottle-seed run .repos/frackages/packages/site/site.fr
+
+# Or install and run through frmanager:
+frmanager install-package site
+FROTTLE_PORT=8080 frmanager run site
+```
+
+Open <http://127.0.0.1:8080/>. Environment: `FROTTLE_PORT` (default `8080`),
+`SITE_DB` (default `frottle-notes.db.json`). Routes:
+
+- HTML: `GET /`, `GET /notes/:id`, `POST /notes`, `POST /notes/:id`,
+  `POST /notes/:id/toggle`, `POST /notes/:id/delete`
+- JSON API: `GET/POST /api/notes`, `GET/PUT/PATCH/DELETE /api/notes/:id`,
+  `GET /api/health`, `GET /api/stats` (supports `?q=`, `?tag=`, `?filter=`)
+
 ## Packages
 
 - [`frottle/frmanager`](https://github.com/frottle/frmanager) — separate repo:
@@ -350,7 +374,8 @@ diff vs normal memory updates, and float math:
 - [`frottle/frackages`](https://github.com/frottle/frackages) — Frottle
   packages: `frinter`, base packages, Python-inspired rewrites, `podman`,
   `maps`, `ml`, `surf` (HTTPS-capable text browser), `wasm` (Frottle-to-WASM
-  compiler), `postgres` (relational DB with JSON persistence), `csv`,
+  compiler), `postgres` (relational DB with JSON persistence), `site`
+  (full-stack Frottle Notes app on `flask` + `postgres`), `csv`,
   `statistics`, `regex`, `diffbank`, and `diffkv` (original diff-memory
   showcase packages).
 
