@@ -316,8 +316,8 @@ Frottle files compose with `import "path.fr";` (relative to the importing
 file):
 
 ```frottle
-import "../requests/requests.fr";
-import "../beautifulsoup4/beautifulsoup4.fr";
+import "requests";
+import "beautifulsoup4";
 
 #[unconfined]
 fn main() -> Unit {

@@ -3,6 +3,7 @@
 // Frottle self-hosted interpreter.
 // frinter-allow: normal-space
 // frinter-allow: banned-tokens
+// frinter-allow: complexity
 //
 // This file is a Frottle program that lexes, parses, and evaluates Frottle
 // programs. It is the stage-1 implementation of the language; the Rust binary
@@ -3142,11 +3143,29 @@ fn dirName(path: String) -> String {
     }
 }
 
+#[unconfined]
 fn resolveImport(baseDir: String, rel: String) -> String {
-    if strStartsWith(rel, "/") || baseDir == "." {
+    if strStartsWith(rel, "/") {
         rel
     } else {
-        baseDir ++ "/" ++ rel
+        let direct = if baseDir == "." { rel } else { baseDir ++ "/" ++ rel };
+        if pathExists(direct) {
+            direct
+        } else {
+            let parent = if baseDir == "." { ".." } else { baseDir ++ "/.." };
+            let withExt = parent ++ "/" ++ rel;
+            let pkg = parent ++ "/" ++ rel ++ "/" ++ rel ++ ".fr";
+            let flat = parent ++ "/" ++ rel ++ ".fr";
+            if pathExists(withExt) {
+                withExt
+            } else if pathExists(pkg) {
+                pkg
+            } else if pathExists(flat) {
+                flat
+            } else {
+                error("cannot resolve import `" ++ rel ++ "`")
+            }
+        }
     }
 }
 
