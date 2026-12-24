@@ -2708,6 +2708,7 @@ END FUNCTION.
 DEFINE FUNCTION knownBuiltinArity TAKING name AS String GIVING Option<Int>.
     IF elem(name, ["print", "println", "show", "not", "strLength", "intToStr", "strToInt",
         "normalizeSource", "error", "readLine", "readFile", "envVar", "strChars", "charCode",
+        "charFromCode",
         "floatToStr", "strToFloat", "intToFloat", "floatToInt", "floatSqrt", "floatExp", "floatLog",
         "floatTanh", "floatSin", "floatCos", "erf", "erfc", "spaceNew", "spaceRead", "spaceCompact",
         "spaceFree", "spaceAlive", "spaceDiffDepth", "spaceIsDiff", "memoryStats",
@@ -2890,6 +2891,9 @@ DEFINE UNCONFINED FUNCTION callBuiltin TAKING ctx AS Ctx AND name AS String AND 
     OTHERWISE
     IF name IS EQUAL TO "charCode" THEN
         GIVE VInt(charCode(asStr(argOf(args, 0)))).
+    OTHERWISE
+    IF name IS EQUAL TO "charFromCode" THEN
+        GIVE VStr(charFromCode(asInt(argOf(args, 0)))).
     OTHERWISE
     IF name IS EQUAL TO "floatToStr" THEN
         GIVE VStr(floatToStr(asFloat(argOf(args, 0)))).
@@ -3176,6 +3180,7 @@ DEFINE UNCONFINED FUNCTION callBuiltin TAKING ctx AS Ctx AND name AS String AND 
         GIVE VUnit.
     OTHERWISE
         GIVE error("unknown builtin `" JOINED WITH name JOINED WITH "`").
+    END IF.
     END IF.
     END IF.
     END IF.
