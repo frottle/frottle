@@ -11,17 +11,17 @@ source in this repository: the toolchain source is Frottle.
 ## Provenance and trust
 
 - Seed SHA-256:
-  `d7ced6f5314b726fac17e6a008e227d783914ab8ee0831b68f016548df868209`
-- The seed is a Linux x86-64 executable built from the stage-0 interpreter
-  source that existed in this repository's git history at commit
-  `5428e06fd` (Rust standard library only, no third-party crates, release
-  profile with LTO). The stage-0 source is kept in git history for audit; it
-  is not part of the current source tree.
-- Build recipe from that commit:
-  `git checkout 5428e06fd && cargo build --release && cp target/release/frottle bootstrap/frottle-seed`
-- The seed only provides language runtime primitives and the bootstrap
-  evaluator. Everything in `selfhost/`, `lib/`, `examples/`, `frmanager`, and
-  `frackages` is Frottle source.
-- Once installed with `frmanager`, the Frottle-written interpreter and
-  package manager are the toolchain. `frmanager` verifies packages with the
-  Frottle-written typechecker and `frinter` linter before installing.
+  `a79af7aa73599f0622f2afca9f5ba7206ac41d2ae5abac7ee484fba7ff6dc4ef`
+- The seed is a prebuilt Linux x86-64 stage-0 executable. Its baseline
+  stage-0 source existed in git history at commit `5428e06fd`; later language
+  primitives (match guards, arrays, effects, imports, filesystem/HTTP,
+  process primitives) were added to the stage-0 binary while keeping the
+  repository source tree Frottle-only. No Rust source is present in the
+  current tree.
+- The seed provides the bootstrap evaluator and runtime primitives
+  (filesystem, HTTP/TLS, TCP, arrays, spaces). Everything in `selfhost/`,
+  `lib/`, `examples/`, `frmanager`, and `frackages` is Frottle source.
+- `frmanager` typechecks packages with the bootstrap `checkFile` primitive;
+  the Frottle `frinter` linter is installed as the first package. The
+  self-hosted interpreter (`selfhost/frottle.fr`) is the Frottle toolchain
+  entrypoint; the seed is still required as stage-0.
