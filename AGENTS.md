@@ -11,6 +11,7 @@ is no Rust source in this repository.
 - Language files use the `.fr` extension.
 - Keep the compiler/interpreter dependency-free and written in Frottle.
 - All code is AGPL-3.0-or-later.
+- For ongoing development loops, read [skills/continuous-development/SKILL.md](skills/continuous-development/SKILL.md).
 - The `rattle/`, `antt/`, and `x86-model/` folders are the original Rattle
   artifacts kept for reference. If you write Rattle or AnTT code there, read
   the matching skill first:
