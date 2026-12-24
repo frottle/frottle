@@ -4,6 +4,7 @@ pub mod error;
 pub mod eval;
 pub mod infer;
 pub mod lexer;
+pub mod memory;
 pub mod parser;
 pub mod span;
 pub mod types;
@@ -16,6 +17,23 @@ use crate::parser::{parse_expr_source, parse_program};
 use crate::types::{Scheme, Type};
 
 pub const PRELUDE_SOURCE: &str = include_str!("../lib/prelude.fr");
+
+const EVAL_STACK_SIZE: usize = 64 * 1024 * 1024;
+
+/// Run a computation on a thread with a large stack so that deep (but bounded)
+/// recursion in the parser, type checker, and evaluator cannot abort the
+/// process by exhausting the native stack.
+fn with_big_stack<T: Send>(f: impl FnOnce() -> T + Send) -> T {
+    std::thread::scope(|scope| {
+        std::thread::Builder::new()
+            .name("frottle-eval".to_string())
+            .stack_size(EVAL_STACK_SIZE)
+            .spawn_scoped(scope, f)
+            .expect("failed to spawn evaluation thread")
+            .join()
+            .unwrap_or_else(|payload| std::panic::resume_unwind(payload))
+    })
+}
 
 fn load_prelude_tc() -> Result<TypeChecker> {
     let prelude = parse_program(PRELUDE_SOURCE)?;
@@ -33,52 +51,59 @@ fn load_prelude_ev() -> Result<Evaluator> {
 }
 
 pub fn check_source(user_source: &str) -> Result<TypeChecker> {
-    let mut tc = load_prelude_tc()?;
-    let program = parse_program(user_source)?;
-    tc.check_program(&program)?;
-    Ok(tc)
+    with_big_stack(|| {
+        let mut tc = load_prelude_tc()?;
+        let program = parse_program(user_source)?;
+        tc.check_program(&program)?;
+        Ok(tc)
+    })
 }
 
 pub fn run_source(user_source: &str) -> Result<Value> {
-    let program = parse_program(user_source)?;
-    let mut tc = load_prelude_tc()?;
-    tc.check_program(&program)?;
-    let mut ev = load_prelude_ev()?;
-    ev.install_program(&program)?;
-    ev.call_main()
+    with_big_stack(|| {
+        let program = parse_program(user_source)?;
+        let mut tc = load_prelude_tc()?;
+        tc.check_program(&program)?;
+        let mut ev = load_prelude_ev()?;
+        ev.install_program(&program)?;
+        ev.call_main()
+    })
 }
 
 pub fn eval_expression(source: &str) -> Result<(Type, Value)> {
-    let mut tc = load_prelude_tc()?;
-    let mut ev = load_prelude_ev()?;
-    let expr = parse_expr_source(source)?;
-    let ty = tc.infer_expr_type(&expr)?;
-    let value = ev.eval_expr_in_top(&expr)?;
-    Ok((ty, value))
+    with_big_stack(|| {
+        let mut tc = load_prelude_tc()?;
+        let mut ev = load_prelude_ev()?;
+        let expr = parse_expr_source(source)?;
+        let ty = tc.infer_expr_type(&expr)?;
+        let value = ev.eval_expr_in_top(&expr)?;
+        Ok((ty, value))
+    })
 }
 
 pub fn pretty_scheme(scheme: &Scheme) -> String {
     if scheme.vars.is_empty() {
         scheme.ty.pretty()
     } else {
-        let names: Vec<String> = (0..scheme.vars.len())
-            .map(|i| {
-                let mut name = String::new();
-                let mut n = i;
-                name.push((b'a' + (n % 26) as u8) as char);
+        let mut names = Vec::new();
+        let mut mapping = std::collections::HashMap::new();
+        for (i, var) in scheme.vars.iter().enumerate() {
+            let mut name = String::new();
+            let mut n = i;
+            name.push((b'a' + (n % 26) as u8) as char);
+            n /= 26;
+            while n > 0 {
+                name.insert(0, (b'a' + (n % 26) as u8) as char);
                 n /= 26;
-                while n > 0 {
-                    name.insert(0, (b'a' + (n % 26) as u8) as char);
-                    n /= 26;
-                }
-                name
-            })
-            .collect();
-        let mut ty = scheme.ty.pretty();
-        for (var, name) in scheme.vars.iter().zip(names.iter()) {
-            ty = ty.replace(&format!("t{}", var), name);
+            }
+            mapping.insert(*var, name.clone());
+            names.push(name);
         }
-        format!("forall {}. {}", names.join(" "), ty)
+        format!(
+            "forall {}. {}",
+            names.join(" "),
+            scheme.ty.pretty_with(&mapping)
+        )
     }
 }
 
@@ -97,43 +122,61 @@ impl Session {
     }
 
     pub fn eval_expr(&mut self, source: &str) -> Result<(Type, Value)> {
-        let expr = parse_expr_source(source)?;
-        let mut tc = self.tc.clone();
-        let ty = tc.infer_expr_type(&expr)?;
-        let value = self.ev.eval_expr_in_top(&expr)?;
-        Ok((ty, value))
+        with_big_stack(|| {
+            let expr = parse_expr_source(source)?;
+            let mut tc = self.tc.clone();
+            let ty = tc.infer_expr_type(&expr)?;
+            let value = self.ev.eval_expr_in_top(&expr)?;
+            Ok((ty, value))
+        })
     }
 
     pub fn add_declarations(&mut self, source: &str) -> Result<Vec<String>> {
-        let program = parse_program(source)?;
-        let mut tc = self.tc.clone();
-        tc.check_program(&program)?;
-        self.ev.install_program(&program)?;
-        self.tc = tc;
-
-        let mut descriptions = Vec::new();
-        for decl in &program.decls {
-            match decl {
-                Decl::Fn(f) => {
-                    if let Some(scheme) = self.tc.env.get(&f.name) {
-                        descriptions.push(format!("fn {} : {}", f.name, pretty_scheme(scheme)));
-                    }
-                }
-                Decl::Const(c) => {
-                    if let Some(scheme) = self.tc.env.get(&c.name) {
-                        descriptions.push(format!("const {} : {}", c.name, pretty_scheme(scheme)));
-                    }
-                }
-                Decl::Enum(e) => descriptions.push(format!("enum {}", e.name)),
-                Decl::Struct(s) => descriptions.push(format!("struct {}", s.name)),
+        with_big_stack(|| {
+            let program = parse_program(source)?;
+            let mut tc = self.tc.clone();
+            tc.check_program(&program)?;
+            let prev_top = self.ev.top.clone();
+            let prev_short = self.ev.short_ctors.clone();
+            let prev_amb = self.ev.ambiguous_ctors.clone();
+            let prev_fields = self.ev.struct_fields.clone();
+            self.ev.push_scope();
+            if let Err(e) = self.ev.install_program(&program) {
+                self.ev.top = prev_top;
+                self.ev.short_ctors = prev_short;
+                self.ev.ambiguous_ctors = prev_amb;
+                self.ev.struct_fields = prev_fields;
+                return Err(e);
             }
-        }
-        Ok(descriptions)
+            self.tc = tc;
+
+            let mut descriptions = Vec::new();
+            for decl in &program.decls {
+                match decl {
+                    Decl::Fn(f) => {
+                        if let Some(scheme) = self.tc.env.get(&f.name) {
+                            descriptions.push(format!("fn {} : {}", f.name, pretty_scheme(scheme)));
+                        }
+                    }
+                    Decl::Const(c) => {
+                        if let Some(scheme) = self.tc.env.get(&c.name) {
+                            descriptions
+                                .push(format!("const {} : {}", c.name, pretty_scheme(scheme)));
+                        }
+                    }
+                    Decl::Enum(e) => descriptions.push(format!("enum {}", e.name)),
+                    Decl::Struct(s) => descriptions.push(format!("struct {}", s.name)),
+                }
+            }
+            Ok(descriptions)
+        })
     }
 
     pub fn infer_expr_type(&mut self, source: &str) -> Result<Type> {
-        let expr = parse_expr_source(source)?;
-        let mut tc = self.tc.clone();
-        tc.infer_expr_type(&expr)
+        with_big_stack(|| {
+            let expr = parse_expr_source(source)?;
+            let mut tc = self.tc.clone();
+            tc.infer_expr_type(&expr)
+        })
     }
 }

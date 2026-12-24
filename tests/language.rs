@@ -273,3 +273,198 @@ fn runtime_errors() {
     assert!(eval_expression("1 / 0").is_err());
     assert!(eval_expression("strAt(\"a\", 5)").is_err());
 }
+
+#[test]
+fn prefix_expressions_as_operands() {
+    assert_eq!(eval_str("1 + if true { 2 } else { 3 }"), "3");
+    assert_eq!(eval_str("if true { 1 } else { 2 } + 3"), "4");
+    assert_eq!(eval_str("1 + { 2 }"), "3");
+    assert_eq!(eval_str("match 1 { 1 => 2, _ => 3 } + 4"), "6");
+}
+
+#[test]
+fn trailing_commas() {
+    assert_eq!(eval_str("[1, 2,]"), "[1, 2]");
+    assert_eq!(eval_str("(1, 2,)"), "(1, 2)");
+    assert!(check_source("fn f<T,>(x: List<T,>) -> Int { length(x) }").is_ok());
+}
+
+#[test]
+fn let_rec_requires_function() {
+    assert!(check_source("fn main() -> Int { let rec x = x; x }").is_err());
+    assert!(check_source("fn main() -> Int { let rec x = if true { 1 } else { x }; x }").is_err());
+}
+
+#[test]
+fn refutable_patterns_rejected() {
+    assert!(check_source("fn main() -> Int { let Some(x) = None; 0 }").is_err());
+    assert!(check_source("fn f(Some(x): Option<Int>) -> Int { x }").is_err());
+    assert!(check_source("fn f() -> Int { let g = |Some(x): Option<Int>| x; 0 }").is_err());
+    let src = "enum Box<T> { Box(T) } fn main() -> Int { let Box(x) = Box(41); x + 1 }";
+    assert_eq!(run_int(src), 42);
+}
+
+#[test]
+fn main_signature_validated() {
+    assert!(check_source("fn main(x: Int) -> Int { x }").is_err());
+    assert!(check_source("const main: Int = 5;").is_err());
+    assert_eq!(run_int("fn main() -> Int { 42 }"), 42);
+}
+
+#[test]
+fn bidirectional_field_access() {
+    let src = r#"
+struct P { x: Int }
+fn apply(f: fn(P) -> Int, p: P) -> Int { f(p) }
+fn main() -> Int {
+    let f: fn(P) -> Int = |p| p.x;
+    let g = (|p| p.x : fn(P) -> Int);
+    let h = apply(|p| p.x, P { x: 1 });
+    f(P { x: 10 }) + g(P { x: 20 }) + h
+}
+"#;
+    assert_eq!(run_int(src), 31);
+}
+
+#[test]
+fn duplicate_declarations_rejected() {
+    assert!(check_source("fn f(x: Int) -> Int { x } fn f(x: Int) -> Int { x }").is_err());
+    assert!(check_source("fn f(x: Int, x: Int) -> Int { x }").is_err());
+    assert!(check_source("const x: Int = 1; fn x() -> Int { 2 }").is_err());
+}
+
+#[test]
+fn negative_int_patterns() {
+    let src = "fn main() -> Int { match -1 { -1 => 1, _ => 0 } }";
+    assert_eq!(run_int(src), 1);
+}
+
+#[test]
+fn recursion_guard_returns_error() {
+    let src = "fn loop(n: Int) -> Int { loop(n + 1) } fn main() -> Int { loop(0) }";
+    let err = run_source(src).unwrap_err();
+    assert!(err.message.contains("recursion depth limit"), "{}", err.message);
+    assert_eq!(eval_str("length(range(1, 500))"), "500");
+}
+
+#[test]
+fn deep_expression_is_rejected_cleanly() {
+    let expr = vec!["1"; 5000].join(" + ");
+    let err = eval_expression(&expr).unwrap_err();
+    assert!(err.message.contains("nesting limit"), "{}", err.message);
+}
+
+#[test]
+fn session_redefinition_is_safe() {
+    let mut session = frottle::Session::new().unwrap();
+    session
+        .add_declarations("fn f(x: Int) -> Int { x + 1 }")
+        .unwrap();
+    session
+        .add_declarations("fn g(x: Int) -> Int { f(x) * 2 }")
+        .unwrap();
+    session
+        .add_declarations("fn f(x: String) -> String { x ++ \"!\" }")
+        .unwrap();
+    let (_, value) = session.eval_expr("g(1)").unwrap();
+    assert_eq!(format_value(&value, true), "4");
+    assert!(session.add_declarations("const bad: Int = 1 / 0;").is_err());
+    let (_, value) = session.eval_expr("g(2)").unwrap();
+    assert_eq!(format_value(&value, true), "6");
+}
+
+#[test]
+fn memory_space_basic_diff_and_normal() {
+    let src = r#"
+fn main() -> String {
+    let t = spaceNew((1, 2, 3));
+    spaceUpdate(t, (1, 9, 3));
+    let afterDiff = spaceRead(t);
+    let wasDiff = spaceIsDiff(t);
+    let depth = spaceDiffDepth(t);
+
+    let n = spaceNew(1);
+    spaceUpdate(n, 2);
+    let afterNormal = spaceRead(n);
+    let isDiffAfterNormal = spaceIsDiff(n);
+
+    show((afterDiff, wasDiff, depth, afterNormal, isDiffAfterNormal))
+}
+"#;
+    assert_eq!(
+        run_source(src).map(|v| format_value(&v, true)).unwrap(),
+        "\"((1, 9, 3), true, 1, 2, false)\""
+    );
+}
+
+#[test]
+fn memory_space_compaction_and_stats() {
+    let src = r#"
+fn bump(s: Space<(Int, Int)>, n: Int) -> Unit {
+    if n > 10 {
+        ()
+    } else {
+        spaceUpdate(s, (1, n));
+        bump(s, n + 1)
+    }
+}
+
+fn main() -> String {
+    let s = spaceNew((1, 0));
+    bump(s, 1);
+    let value = spaceRead(s);
+    let depth = spaceDiffDepth(s);
+    show((value, depth, memoryStats(())))
+}
+"#;
+    let out = run_source(src).map(|v| format_value(&v, false)).unwrap();
+    assert!(out.contains("(1, 10)"), "{}", out);
+    assert!(out.contains("compactions=1"), "{}", out);
+    assert!(out.contains("diffUpdates=10"), "{}", out);
+}
+
+#[test]
+fn memory_space_free_and_stale_handles() {
+    let stale = r#"
+fn main() -> String {
+    let a = spaceNew(1);
+    spaceFree(a);
+    spaceRead(a)
+}
+"#;
+    assert!(run_source(stale).is_err());
+
+    let ok = r#"
+fn main() -> String {
+    let a = spaceNew(1);
+    spaceFree(a);
+    let aliveA = spaceAlive(a);
+    let b = spaceNew(2);
+    show((aliveA, spaceAlive(b), spaceRead(b), memoryStats(())))
+}
+"#;
+    let out = run_source(ok).map(|v| format_value(&v, false)).unwrap();
+    assert!(out.contains("false"), "{}", out);
+    assert!(out.contains("reuses=1"), "{}", out);
+}
+
+#[test]
+fn memory_space_record_and_enum_diff() {
+    let src = r#"
+struct P { x: Int, y: Int }
+enum Box { Box(Int, Int) }
+
+fn main() -> String {
+    let p = spaceNew(P { x: 1, y: 2 });
+    spaceUpdate(p, P { x: 1, y: 9 });
+    let q = spaceRead(p);
+    let box = spaceNew(Box(1, 2));
+    spaceUpdate(box, Box(1, 9));
+    show((q, spaceDiffDepth(p), spaceRead(box), spaceDiffDepth(box)))
+}
+"#;
+    let out = run_source(src).map(|v| format_value(&v, false)).unwrap();
+    assert!(out.contains("P { x: 1, y: 9 }"), "{}", out);
+    assert!(out.contains("Box(1, 9)"), "{}", out);
+    assert!(out.ends_with(", 1)"), "{}", out);
+}

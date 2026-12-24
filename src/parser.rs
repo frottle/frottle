@@ -270,6 +270,10 @@ impl Parser {
             generics.push(name);
             if matches!(self.peek().kind, TokenKind::Comma) {
                 self.bump();
+                if matches!(self.peek().kind, TokenKind::Gt) {
+                    self.bump();
+                    break;
+                }
                 continue;
             }
             self.expect_kind(TokenKind::Gt, "`>`")?;
@@ -537,6 +541,9 @@ impl Parser {
                         args.push(self.parse_type()?);
                         if matches!(self.peek().kind, TokenKind::Comma) {
                             self.bump();
+                            if matches!(self.peek().kind, TokenKind::Gt) {
+                                break;
+                            }
                             continue;
                         }
                         break;
@@ -558,6 +565,9 @@ impl Parser {
                     let mut elems = vec![first];
                     while matches!(self.peek().kind, TokenKind::Comma) {
                         self.bump();
+                        if matches!(self.peek().kind, TokenKind::RParen) {
+                            break;
+                        }
                         elems.push(self.parse_type()?);
                     }
                     self.expect_kind(TokenKind::RParen, "`)`")?;
@@ -574,29 +584,6 @@ impl Parser {
     }
 
     pub fn parse_expr(&mut self) -> Result<Expr> {
-        if matches!(self.peek().kind, TokenKind::LBrace) {
-            return self.parse_block_expr();
-        }
-        if self.check_ident("if") {
-            return self.parse_if();
-        }
-        if self.check_ident("match") {
-            return self.parse_match();
-        }
-        if matches!(self.peek().kind, TokenKind::Pipe) {
-            return self.parse_lambda();
-        }
-        if matches!(self.peek().kind, TokenKind::OrOr) {
-            let span = self.bump().span;
-            let body = self.parse_expr()?;
-            return Ok(Expr::new(
-                ExprKind::Lambda {
-                    param: Pattern::new(PatternKind::Unit, span),
-                    body: Box::new(body),
-                },
-                span,
-            ));
-        }
         self.parse_binop(1)
     }
 
@@ -791,10 +778,7 @@ impl Parser {
 
     fn parse_binop(&mut self, min_prec: u8) -> Result<Expr> {
         let mut left = self.parse_unary()?;
-        loop {
-            let Some((op, right_assoc, prec)) = self.peek_binop() else {
-                break;
-            };
+        while let Some((op, right_assoc, prec)) = self.peek_binop() {
             if prec < min_prec {
                 break;
             }
@@ -961,6 +945,19 @@ impl Parser {
     fn parse_primary(&mut self) -> Result<Expr> {
         let tok = self.peek().clone();
         match tok.kind {
+            TokenKind::LBrace => self.parse_block_expr(),
+            TokenKind::Pipe => self.parse_lambda(),
+            TokenKind::OrOr => {
+                let span = self.bump().span;
+                let body = self.parse_expr()?;
+                Ok(Expr::new(
+                    ExprKind::Lambda {
+                        param: Pattern::new(PatternKind::Unit, span),
+                        body: Box::new(body),
+                    },
+                    span,
+                ))
+            }
             TokenKind::Int(n) => {
                 self.bump();
                 Ok(Expr::new(ExprKind::Int(n), tok.span))
@@ -973,6 +970,12 @@ impl Parser {
                 if name == "true" || name == "false" {
                     self.bump();
                     return Ok(Expr::new(ExprKind::Bool(name == "true"), tok.span));
+                }
+                if name == "if" {
+                    return self.parse_if();
+                }
+                if name == "match" {
+                    return self.parse_match();
                 }
                 if is_keyword(&name) {
                     return Err(Error::at(
@@ -1016,6 +1019,9 @@ impl Parser {
                     let mut elems = vec![first];
                     while matches!(self.peek().kind, TokenKind::Comma) {
                         self.bump();
+                        if matches!(self.peek().kind, TokenKind::RParen) {
+                            break;
+                        }
                         elems.push(self.parse_expr()?);
                     }
                     self.expect_kind(TokenKind::RParen, "`)`")?;
@@ -1037,6 +1043,9 @@ impl Parser {
                 elems.push(self.parse_expr()?);
                 while matches!(self.peek().kind, TokenKind::Comma) {
                     self.bump();
+                    if matches!(self.peek().kind, TokenKind::RBracket) {
+                        break;
+                    }
                     elems.push(self.parse_expr()?);
                 }
                 self.expect_kind(TokenKind::RBracket, "`]`")?;
@@ -1066,6 +1075,22 @@ impl Parser {
     pub fn parse_pattern(&mut self) -> Result<Pattern> {
         let tok = self.peek().clone();
         match tok.kind {
+            TokenKind::Minus => {
+                self.bump();
+                match self.peek().kind {
+                    TokenKind::Int(n) => {
+                        let span = self.bump().span;
+                        let neg = n.checked_neg().ok_or_else(|| {
+                            Error::at("integer literal is out of range", tok.span)
+                        })?;
+                        Ok(Pattern::new(PatternKind::Int(neg), span))
+                    }
+                    _ => Err(Error::at(
+                        "expected an integer literal after `-` in pattern",
+                        tok.span,
+                    )),
+                }
+            }
             TokenKind::Int(n) => {
                 self.bump();
                 Ok(Pattern::new(PatternKind::Int(n), tok.span))
@@ -1129,6 +1154,9 @@ impl Parser {
                     let mut elems = vec![first];
                     while matches!(self.peek().kind, TokenKind::Comma) {
                         self.bump();
+                        if matches!(self.peek().kind, TokenKind::RParen) {
+                            break;
+                        }
                         elems.push(self.parse_pattern()?);
                     }
                     self.expect_kind(TokenKind::RParen, "`)`")?;
@@ -1153,6 +1181,9 @@ impl Parser {
                 elems.push(self.parse_pattern()?);
                 while matches!(self.peek().kind, TokenKind::Comma) {
                     self.bump();
+                    if matches!(self.peek().kind, TokenKind::RBracket) {
+                        break;
+                    }
                     elems.push(self.parse_pattern()?);
                 }
                 self.expect_kind(TokenKind::RBracket, "`]`")?;

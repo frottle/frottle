@@ -102,6 +102,50 @@ pub fn builtin_type_env() -> TypeEnv {
         )),
     );
 
+    let a = v(0);
+    let space_a = Type::Con("Space".to_string(), vec![a.clone()]);
+    env.insert(
+        "spaceNew".to_string(),
+        Scheme::poly(vec![SCHEME_VAR_BASE], Type::fun(a.clone(), space_a.clone())),
+    );
+    env.insert(
+        "spaceRead".to_string(),
+        Scheme::poly(vec![SCHEME_VAR_BASE], Type::fun(space_a.clone(), a.clone())),
+    );
+    for name in ["spaceUpdate", "spaceUpdateNormal", "spaceUpdateDiff"] {
+        env.insert(
+            name.to_string(),
+            Scheme::poly(
+                vec![SCHEME_VAR_BASE],
+                Type::fun(space_a.clone(), Type::fun(a.clone(), Type::Unit)),
+            ),
+        );
+    }
+    env.insert(
+        "spaceCompact".to_string(),
+        Scheme::poly(vec![SCHEME_VAR_BASE], Type::fun(space_a.clone(), Type::Unit)),
+    );
+    env.insert(
+        "spaceFree".to_string(),
+        Scheme::poly(vec![SCHEME_VAR_BASE], Type::fun(space_a.clone(), Type::Unit)),
+    );
+    env.insert(
+        "spaceAlive".to_string(),
+        Scheme::poly(vec![SCHEME_VAR_BASE], Type::fun(space_a.clone(), Type::Bool)),
+    );
+    env.insert(
+        "spaceDiffDepth".to_string(),
+        Scheme::poly(vec![SCHEME_VAR_BASE], Type::fun(space_a.clone(), Type::Int)),
+    );
+    env.insert(
+        "spaceIsDiff".to_string(),
+        Scheme::poly(vec![SCHEME_VAR_BASE], Type::fun(space_a, Type::Bool)),
+    );
+    env.insert(
+        "memoryStats".to_string(),
+        Scheme::mono(Type::fun(Type::Unit, Type::String)),
+    );
+
     env
 }
 
@@ -117,6 +161,8 @@ pub struct TypeChecker {
     pub structs: HashMap<String, StructInfo>,
     pub data_arities: HashMap<String, usize>,
     rigid_scope: HashMap<String, Type>,
+    depth: usize,
+    max_depth: usize,
 }
 
 impl TypeChecker {
@@ -132,6 +178,8 @@ impl TypeChecker {
             structs: HashMap::new(),
             data_arities: HashMap::new(),
             rigid_scope: HashMap::new(),
+            depth: 0,
+            max_depth: 3_000,
         }
     }
 
@@ -300,6 +348,19 @@ impl TypeChecker {
                     }
                     return Ok(t.clone());
                 }
+                if name == "Space" {
+                    if args.len() != 1 {
+                        return Err(Error::at(
+                            format!(
+                                "type `Space` expects 1 argument, found {}",
+                                args.len()
+                            ),
+                            span,
+                        ));
+                    }
+                    let inner = self.convert_type_expr(&args[0], type_vars, span)?;
+                    return Ok(Type::Con("Space".to_string(), vec![inner]));
+                }
                 match name.as_str() {
                     "Int" | "Bool" | "String" | "Unit" => {
                         if !args.is_empty() {
@@ -362,7 +423,7 @@ impl TypeChecker {
     }
 
     fn is_builtin_type_name(name: &str) -> bool {
-        matches!(name, "Int" | "Bool" | "String" | "Unit")
+        matches!(name, "Int" | "Bool" | "String" | "Unit" | "Space")
     }
 
     fn register_short_ctor(&mut self, short: &str, full: &str, scheme: &Scheme) {
@@ -400,6 +461,14 @@ impl TypeChecker {
                 ));
             }
             self.data_arities.insert(e.name.clone(), e.params.len());
+            for p in &e.params {
+                if Self::is_builtin_type_name(p) || self.data_arities.contains_key(p) {
+                    return Err(Error::at(
+                        format!("type parameter `{}` shadows an existing type", p),
+                        e.span,
+                    ));
+                }
+            }
         }
         for s in structs {
             if Self::is_builtin_type_name(&s.name) {
@@ -415,6 +484,14 @@ impl TypeChecker {
                 ));
             }
             self.data_arities.insert(s.name.clone(), s.params.len());
+            for p in &s.params {
+                if Self::is_builtin_type_name(p) || self.data_arities.contains_key(p) {
+                    return Err(Error::at(
+                        format!("type parameter `{}` shadows an existing type", p),
+                        s.span,
+                    ));
+                }
+            }
         }
 
         for e in enums {
@@ -502,6 +579,12 @@ impl TypeChecker {
     fn build_fn_types(&mut self, decl: &FnDecl) -> Result<(Scheme, Vec<Type>, Type)> {
         let mut scheme_vars = HashMap::new();
         for (i, g) in decl.generics.iter().enumerate() {
+            if Self::is_builtin_type_name(g) || self.data_arities.contains_key(g) {
+                return Err(Error::at(
+                    format!("type parameter `{}` shadows an existing type", g),
+                    decl.span,
+                ));
+            }
             scheme_vars.insert(g.clone(), Type::Var(SCHEME_VAR_BASE + i));
         }
         let mut rigid_vars = HashMap::new();
@@ -548,19 +631,39 @@ impl TypeChecker {
         }
         self.register_type_decls(&enums, &structs)?;
 
+        let mut declared = HashSet::new();
         let mut fn_checks = Vec::new();
         for f in fns {
+            if !declared.insert(f.name.clone()) {
+                return Err(Error::at(
+                    format!("duplicate top-level definition `{}`", f.name),
+                    f.span,
+                ));
+            }
             let (scheme, param_tys, ret_ty) = self.build_fn_types(f)?;
             self.env.insert(f.name.clone(), scheme);
             fn_checks.push((f, param_tys, ret_ty));
         }
 
         for c in consts {
+            if !declared.insert(c.name.clone()) {
+                return Err(Error::at(
+                    format!("duplicate top-level definition `{}`", c.name),
+                    c.span,
+                ));
+            }
             self.check_const(c)?;
         }
 
         for (f, param_tys, ret_ty) in fn_checks {
             self.check_fn(f, &param_tys, &ret_ty)?;
+        }
+
+        if let Some(scheme) = self.env.get("main").cloned() {
+            let main_ty = self.instantiate(&scheme);
+            let ret = self.fresh();
+            let expected = Type::fun(Type::Unit, ret);
+            self.unify(&main_ty, &expected, Span::default())?;
         }
         Ok(())
     }
@@ -590,10 +693,18 @@ impl TypeChecker {
 
     fn check_fn_inner(&mut self, decl: &FnDecl, param_tys: &[Type], ret_ty: &Type) -> Result<()> {
         let mut local_env = self.env.clone();
+        let mut seen = HashSet::new();
         for (p, ty) in decl.params.iter().zip(param_tys.iter()) {
+            self.require_irrefutable(&p.pattern, "function parameter")?;
             let mut bindings = Vec::new();
             self.check_pattern(&p.pattern, ty, &mut bindings)?;
             for (name, bty) in bindings {
+                if !seen.insert(name.clone()) {
+                    return Err(Error::at(
+                        format!("duplicate parameter `{}`", name),
+                        p.span,
+                    ));
+                }
                 local_env.insert(name, Scheme::mono(bty));
             }
         }
@@ -620,6 +731,70 @@ impl TypeChecker {
         Ok(self.resolve(&ty))
     }
 
+    fn is_irrefutable(&self, pat: &Pattern) -> bool {
+        match &pat.kind {
+            PatternKind::Wildcard | PatternKind::Var(_) | PatternKind::Unit => true,
+            PatternKind::Tuple(ps) => ps.iter().all(|p| self.is_irrefutable(p)),
+            PatternKind::Annotated { pattern, .. } => self.is_irrefutable(pattern),
+            PatternKind::Ctor { name, args } => {
+                let Ok(full) = self.resolve_ctor_name(name, pat.span) else {
+                    return false;
+                };
+                let Some(info) = self.ctors.get(&full) else {
+                    return false;
+                };
+                let Some(einfo) = self.enums.get(&info.enum_name) else {
+                    return false;
+                };
+                einfo.variants.len() == 1 && args.iter().all(|p| self.is_irrefutable(p))
+            }
+            _ => false,
+        }
+    }
+
+    fn require_irrefutable(&self, pat: &Pattern, context: &str) -> Result<()> {
+        if self.is_irrefutable(pat) {
+            Ok(())
+        } else {
+            Err(Error::at(
+                format!("refutable pattern in {}; use `match` instead", context),
+                pat.span,
+            ))
+        }
+    }
+
+    fn check_expr(&mut self, expr: &Expr, expected: &Type, env: &TypeEnv) -> Result<()> {
+        match &expr.kind {
+            ExprKind::Lambda { param, body } => {
+                let expected = self.resolve(expected);
+                match expected {
+                    Type::Fun(arg_ty, ret_ty) => {
+                        self.require_irrefutable(param, "lambda parameter")?;
+                        let mut bindings = Vec::new();
+                        self.check_pattern(param, &arg_ty, &mut bindings)?;
+                        let mut body_env = env.clone();
+                        for (name, ty) in bindings {
+                            body_env.insert(name, Scheme::mono(ty));
+                        }
+                        self.check_expr(body, &ret_ty, &body_env)
+                    }
+                    Type::Var(_) => {
+                        let actual = self.infer(expr, env)?;
+                        self.unify(&actual, &expected, expr.span)
+                    }
+                    other => {
+                        let actual = self.infer(expr, env)?;
+                        self.unify(&actual, &other, expr.span)
+                    }
+                }
+            }
+            _ => {
+                let actual = self.infer(expr, env)?;
+                self.unify(&actual, expected, expr.span)
+            }
+        }
+    }
+
     fn resolve_ctor_name(&self, name: &str, span: Span) -> Result<String> {
         if name.contains("::") {
             if self.ctors.contains_key(name) {
@@ -640,6 +815,20 @@ impl TypeChecker {
     }
 
     fn infer(&mut self, expr: &Expr, env: &TypeEnv) -> Result<Type> {
+        if self.depth >= self.max_depth {
+            return Err(Error::at(
+                "type inference nesting limit exceeded (possible deeply nested expression)",
+                expr.span,
+            ));
+        }
+        self.depth += 1;
+        let result = self.infer_inner(expr, env);
+        self.depth -= 1;
+        result
+    }
+
+    #[inline(never)]
+    fn infer_inner(&mut self, expr: &Expr, env: &TypeEnv) -> Result<Type> {
         match &expr.kind {
             ExprKind::Int(_) => Ok(Type::Int),
             ExprKind::Bool(_) => Ok(Type::Bool),
@@ -652,6 +841,7 @@ impl TypeChecker {
                 Ok(self.instantiate(scheme))
             }
             ExprKind::Lambda { param, body } => {
+                self.require_irrefutable(param, "lambda parameter")?;
                 let arg_ty = self.fresh();
                 let mut bindings = Vec::new();
                 self.check_pattern(param, &arg_ty, &mut bindings)?;
@@ -670,10 +860,24 @@ impl TypeChecker {
                     return Ok(ret);
                 }
                 for arg in args {
-                    let arg_ty = self.infer(arg, env)?;
-                    let ret = self.fresh();
-                    self.unify(&current, &Type::fun(arg_ty, ret.clone()), expr.span)?;
-                    current = ret;
+                    let resolved = self.resolve(&current);
+                    let (arg_ty, ret_ty) = match resolved {
+                        Type::Fun(a, r) => (*a, *r),
+                        Type::Var(_) => {
+                            let a = self.fresh();
+                            let r = self.fresh();
+                            self.unify(&current, &Type::fun(a.clone(), r.clone()), expr.span)?;
+                            (a, r)
+                        }
+                        other => {
+                            let a = self.fresh();
+                            let r = self.fresh();
+                            self.unify(&other, &Type::fun(a.clone(), r.clone()), expr.span)?;
+                            (a, r)
+                        }
+                    };
+                    self.check_expr(arg, &arg_ty, env)?;
+                    current = ret_ty;
                 }
                 Ok(current)
             }
@@ -689,6 +893,12 @@ impl TypeChecker {
                             span,
                         } => {
                             if *rec {
+                                if !matches!(&value.kind, ExprKind::Lambda { .. }) {
+                                    return Err(Error::at(
+                                        "recursive let binding must be a function",
+                                        *span,
+                                    ));
+                                }
                                 let name = match &pattern.kind {
                                     PatternKind::Var(name) => name.clone(),
                                     _ => {
@@ -702,22 +912,25 @@ impl TypeChecker {
                                 let t = self.fresh();
                                 let mut infer_env = outer_env.clone();
                                 infer_env.insert(name.clone(), Scheme::mono(t.clone()));
-                                let value_ty = self.infer(value, &infer_env)?;
-                                if let Some(te) = ty {
+                                let value_ty = if let Some(te) = ty {
                                     let ann = self.annotation_type(te, *span)?;
-                                    self.unify(&value_ty, &ann, *span)?;
-                                }
+                                    self.unify(&t, &ann, *span)?;
+                                    self.check_expr(value, &ann, &infer_env)?;
+                                    ann
+                                } else {
+                                    self.infer(value, &infer_env)?
+                                };
                                 self.unify(&value_ty, &t, *span)?;
                                 let scheme = self.generalize(&outer_env, &t);
                                 block_env.insert(name, scheme);
                             } else {
-                                let value_ty = self.infer(value, &block_env)?;
+                                self.require_irrefutable(pattern, "let binding")?;
                                 let final_ty = if let Some(te) = ty {
                                     let ann = self.annotation_type(te, *span)?;
-                                    self.unify(&value_ty, &ann, *span)?;
+                                    self.check_expr(value, &ann, &block_env)?;
                                     ann
                                 } else {
-                                    value_ty
+                                    self.infer(value, &block_env)?
                                 };
                                 if let PatternKind::Var(name) = &pattern.kind {
                                     let scheme = self.generalize(&block_env, &final_ty);
@@ -850,8 +1063,7 @@ impl TypeChecker {
                         )
                     })?;
                     let expected = substitute(fty, &mapping);
-                    let actual = self.infer(fexpr, env)?;
-                    self.unify(&actual, &expected, fexpr.span)?;
+                    self.check_expr(fexpr, &expected, env)?;
                 }
                 for fname in provided.keys() {
                     if !info.fields.iter().any(|(n, _)| n == fname) {
@@ -927,8 +1139,7 @@ impl TypeChecker {
             }
             ExprKind::Annotation { expr: inner, ty } => {
                 let ann_ty = self.annotation_type(ty, expr.span)?;
-                let actual = self.infer(inner, env)?;
-                self.unify(&actual, &ann_ty, expr.span)?;
+                self.check_expr(inner, &ann_ty, env)?;
                 Ok(ann_ty)
             }
         }

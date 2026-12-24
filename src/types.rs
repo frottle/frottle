@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::fmt;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -23,7 +24,11 @@ impl Type {
     }
 
     pub fn pretty(&self) -> String {
-        fmt_type(self, 0)
+        fmt_type(self, 0, None)
+    }
+
+    pub fn pretty_with(&self, names: &HashMap<usize, String>) -> String {
+        fmt_type(self, 0, Some(names))
     }
 }
 
@@ -33,16 +38,23 @@ impl fmt::Display for Type {
     }
 }
 
-fn fmt_type(ty: &Type, prec: u8) -> String {
+fn fmt_type(ty: &Type, prec: u8, names: Option<&HashMap<usize, String>>) -> String {
     match ty {
         Type::Int => "Int".to_string(),
         Type::Bool => "Bool".to_string(),
         Type::String => "String".to_string(),
         Type::Unit => "Unit".to_string(),
-        Type::Var(id) => format!("t{}", id),
+        Type::Var(id) => match names.and_then(|m| m.get(id)) {
+            Some(name) => name.clone(),
+            None => format!("t{}", id),
+        },
         Type::Rigid(name) => name.clone(),
         Type::Fun(arg, ret) => {
-            let body = format!("{} -> {}", fmt_type(arg, 2), fmt_type(ret, 1));
+            let body = format!(
+                "{} -> {}",
+                fmt_type(arg, 2, names),
+                fmt_type(ret, 1, names)
+            );
             if prec > 1 {
                 format!("({})", body)
             } else {
@@ -52,7 +64,7 @@ fn fmt_type(ty: &Type, prec: u8) -> String {
         Type::Tuple(elems) => {
             let inner = elems
                 .iter()
-                .map(|t| fmt_type(t, 0))
+                .map(|t| fmt_type(t, 0, names))
                 .collect::<Vec<_>>()
                 .join(", ");
             format!("({})", inner)
@@ -63,19 +75,7 @@ fn fmt_type(ty: &Type, prec: u8) -> String {
             } else {
                 let args = args
                     .iter()
-                    .map(|t| {
-                        let s = fmt_type(t, 3);
-                        let needs_parens = match t {
-                            Type::Fun(_, _) => true,
-                            Type::Con(_, a) => !a.is_empty(),
-                            _ => false,
-                        };
-                        if needs_parens {
-                            format!("({})", s)
-                        } else {
-                            s
-                        }
-                    })
+                    .map(|t| fmt_type(t, 3, names))
                     .collect::<Vec<_>>()
                     .join(" ");
                 let body = format!("{} {}", name, args);
