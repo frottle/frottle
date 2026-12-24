@@ -1,3 +1,5 @@
 target/
 .repos/
 FIREJAIL.md
+.frind.pid
+.frind.log
