@@ -3,7 +3,7 @@ name = "frottle"
 version = "0.1.0"
 edition = "2021"
 description = "Frottle: a small statically typed functional programming language"
-license = "Apache-2.0"
+license = "AGPL-3.0-or-later"
 
 [lib]
 name = "frottle"

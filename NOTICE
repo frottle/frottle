@@ -1,3 +1,12 @@
+Frottle
+Copyright 2026 morawskidotmy
+
+Frottle is licensed under the GNU Affero General Public License v3.0 or later
+(see LICENSE). It is a functional language in the style of Rattle.
+
+The original Rattle, AnTT, and x86-model artifacts are kept for reference in
+rattle/, antt/, and x86-model/ under their original licenses and notices:
+
 Rattle
 Copyright 2026 Anthropic PBC
 

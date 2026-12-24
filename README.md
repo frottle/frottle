@@ -3,9 +3,10 @@
 **Rattle, but functional.**
 
 Frottle is a statically typed functional programming language with Rattle's
-surface feel and verification-oriented design. It keeps Rattle's Rust-like
-syntax — `fn`, `enum`, `struct`, `match`, generics, attributes, and
-`requires`/`ensures` contracts — and makes the core purely functional:
+surface feel and verification-oriented design. Programming in Frottle is
+called **frotting**. It keeps Rattle's Rust-like syntax — `fn`, `enum`,
+`struct`, `match`, generics, attributes, and `requires`/`ensures` contracts —
+and makes the core purely functional:
 
 - immutable bindings and expression-oriented blocks;
 - algebraic data types and exhaustive-style pattern matching;
@@ -176,6 +177,8 @@ cargo test
 
 ## License
 
-The code is under the [Apache License 2.0](LICENSE). See [`NOTICE`](NOTICE)
-for notices covering work from others. Rattle, AnTT, and x86-model remain in
-their respective folders with their original licenses and notices.
+Frottle is licensed under the
+[GNU Affero General Public License v3.0 or later](LICENSE). See
+[`NOTICE`](NOTICE) for notices covering work from others. The original
+Rattle, AnTT, and x86-model artifacts remain in their respective folders with
+their original licenses and notices.
