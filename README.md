@@ -363,7 +363,8 @@ Open <http://127.0.0.1:8080/>. Environment: `FROTTLE_PORT` (default `8080`),
 - HTML: `GET /`, `GET /notes/:id`, `POST /notes`, `POST /notes/:id`,
   `POST /notes/:id/toggle`, `POST /notes/:id/delete`
 - JSON API: `GET/POST /api/notes`, `GET/PUT/PATCH/DELETE /api/notes/:id`,
-  `GET /api/health`, `GET /api/stats` (supports `?q=`, `?tag=`, `?filter=`)
+  `GET /api/tags`, `GET /api/health`, `GET /api/stats` (supports `?q=`, `?tag=`,
+  `?filter=`)
 
 ## Packages
 
