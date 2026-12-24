@@ -290,7 +290,26 @@ diff vs normal memory updates, and float math:
   written in Frottle; installs Frottle system-wide and builds packages on
   device.
 - [`frottle/frackages`](https://github.com/frottle/frackages) — Frottle
-  packages, starting with the radical `frinter` linter.
+  packages: `frinter`, base packages, Python-inspired rewrites, `podman`,
+  `maps`, `ml`, `surf` (HTTPS-capable text browser), `wasm` (Frottle-to-WASM
+  compiler), `postgres` (relational DB with JSON persistence), `csv`,
+  `statistics`, and `regex`.
+
+## Imports
+
+Frottle files compose with `import "path.fr";` (relative to the importing
+file):
+
+```frottle
+import "../requests/requests.fr";
+import "../beautifulsoup4/beautifulsoup4.fr";
+
+#[unconfined]
+fn main() -> Unit {
+    let body = responseBody(get("https://example.com"));
+    println(pageTitle(body))
+}
+```
 
 ## License
 

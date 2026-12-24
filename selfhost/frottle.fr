@@ -1835,6 +1835,29 @@ fn arrayToIntList(v: Value) -> List<Int> {
     map(|x: Value| asInt(x), arrayToList(asArray(v)))
 }
 
+#[unconfined]
+fn zipApplyLoop(ctx: Ctx, f: Value, xs: List<Value>, ys: List<Value>) -> List<Value> {
+    match xs {
+        Nil => Nil,
+        Cons(x, xrest) => match ys {
+            Nil => Nil,
+            Cons(y, yrest) => {
+                let step = applyValue(ctx, f, x);
+                Cons(applyValue(ctx, step, y), zipApplyLoop(ctx, f, xrest, yrest))
+            },
+        },
+    }
+}
+
+#[unconfined]
+fn generateLoop(ctx: Ctx, f: Value, i: Int, n: Int) -> List<Value> {
+    if i >= n {
+        Nil
+    } else {
+        Cons(applyValue(ctx, f, VInt(i)), generateLoop(ctx, f, i + 1, n))
+    }
+}
+
 fn valuesToTargetList(xs: List<Value>) -> Value {
     foldr(
         |x: Value, acc: Value| VData("List::Cons", [x, acc]),
@@ -2679,12 +2702,13 @@ fn knownBuiltinArity(name: String) -> Option<Int> {
             "dequantizeI8", "u8DotI8", "mappedByteAt", "madviseMapped",
             "numaBindMapped", "strContains", "strStartsWith", "arrayGet",
             "arrayMap", "u8DotI8Array", "writeBytes", "copyFile", "chmod",
-            "downloadFile", "runFile"
+            "downloadFile", "runFile", "arrayGenerate"
         ]
     ) {
         Some(2)
     } else if elem(name, ["strSlice", "dequantizeU8", "mappedSlice", "arraySet",
-        "arraySlice", "arrayFold", "dequantizeU8Array"]) {
+        "arraySlice", "arrayFold", "dequantizeU8Array", "arrayZipWith",
+        "httpRequestUrl"]) {
         Some(3)
     } else {
         None
@@ -2786,6 +2810,12 @@ fn callBuiltin(ctx: Ctx, name: String, args: List<Value>) -> Value {
     } else if name == "downloadFile" {
         downloadFile(asStr(argOf(args, 0)), asStr(argOf(args, 1)));
         VUnit
+    } else if name == "httpRequestUrl" {
+        VStr(httpRequestUrl(
+            asStr(argOf(args, 0)),
+            asStr(argOf(args, 1)),
+            asStr(argOf(args, 2))
+        ))
     } else if name == "runFile" {
         runFile(asStr(argOf(args, 0)), listToStrings(argOf(args, 1)));
         VUnit
@@ -2892,6 +2922,15 @@ fn callBuiltin(ctx: Ctx, name: String, args: List<Value>) -> Value {
             arrayToList(asArray(argOf(args, 1)))
         );
         VArray(arrayNew(mapped))
+    } else if name == "arrayZipWith" {
+        let f = argOf(args, 0);
+        let xs = arrayToList(asArray(argOf(args, 1)));
+        let ys = arrayToList(asArray(argOf(args, 2)));
+        VArray(arrayNew(zipApplyLoop(ctx, f, xs, ys)))
+    } else if name == "arrayGenerate" {
+        let n = asInt(argOf(args, 0));
+        let f = argOf(args, 1);
+        VArray(arrayNew(generateLoop(ctx, f, 0, n)))
     } else if name == "arrayFold" {
         let f = argOf(args, 0);
         let acc = spaceNew(argOf(args, 1));
