@@ -2722,6 +2722,7 @@ DEFINE FUNCTION knownBuiltinArity TAKING name AS String GIVING Option<Int>.
     OTHERWISE
     IF elem(name, ["strConcat", "strAt", "writeFile", "floatPow", "spaceUpdate",
         "spaceUpdateNormal", "spaceUpdateDiff", "tcpListenOn", "tcpConnect", "tcpRead", "tcpWrite",
+        "tcpWriteBytes",
         "tcpSetZeroCopy", "runCommand", "whileLoop", "dequantizeI8", "u8DotI8", "mappedByteAt",
         "madviseMapped", "numaBindMapped", "strContains", "strStartsWith", "arrayGet", "arrayMap",
         "u8DotI8Array", "writeBytes", "copyFile", "chmod", "downloadFile", "runFile",
@@ -3141,6 +3142,10 @@ DEFINE UNCONFINED FUNCTION callBuiltin TAKING ctx AS Ctx AND name AS String AND 
         PERFORM tcpWrite(asInt(argOf(args, 0)), asStr(argOf(args, 1))).
         GIVE VUnit.
     OTHERWISE
+    IF name IS EQUAL TO "tcpWriteBytes" THEN
+        PERFORM tcpWriteBytes(asInt(argOf(args, 0)), arrayNew(arrayToIntList(argOf(args, 1)))).
+        GIVE VUnit.
+    OTHERWISE
     IF name IS EQUAL TO "tcpClose" THEN
         PERFORM tcpClose(asInt(argOf(args, 0))).
         GIVE VUnit.
@@ -3180,6 +3185,7 @@ DEFINE UNCONFINED FUNCTION callBuiltin TAKING ctx AS Ctx AND name AS String AND 
         GIVE VUnit.
     OTHERWISE
         GIVE error("unknown builtin `" JOINED WITH name JOINED WITH "`").
+    END IF.
     END IF.
     END IF.
     END IF.
