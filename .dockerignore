@@ -1,0 +1,10 @@
+# Keep the build context to the files needed to run Frottle.
+.git
+.repos
+target
+antt
+rattle
+x86-model
+FIREJAIL.md
+.frind.pid
+.frind.log
