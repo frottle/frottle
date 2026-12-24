@@ -2665,7 +2665,8 @@ fn knownBuiltinArity(name: String) -> Option<Int> {
             "mlockMapped", "munlockMapped", "readFileDirect", "pinCpu",
             "setFlushToZero", "setDenormalsAreZero", "floatControlState",
             "argCount", "argAt", "splitLines", "strIsAscii", "spaceTryRead",
-            "arrayNew", "arrayLength", "arrayToList", "readBytes"
+            "arrayNew", "arrayLength", "arrayToList", "readBytes", "mkdir",
+            "pathExists", "removePath", "listDir", "checkFile"
         ]
     ) {
         Some(1)
@@ -2677,7 +2678,8 @@ fn knownBuiltinArity(name: String) -> Option<Int> {
             "tcpRead", "tcpWrite", "tcpSetZeroCopy", "runCommand", "whileLoop",
             "dequantizeI8", "u8DotI8", "mappedByteAt", "madviseMapped",
             "numaBindMapped", "strContains", "strStartsWith", "arrayGet",
-            "arrayMap", "u8DotI8Array", "writeBytes"
+            "arrayMap", "u8DotI8Array", "writeBytes", "copyFile", "chmod",
+            "downloadFile", "runFile"
         ]
     ) {
         Some(2)
@@ -2762,6 +2764,31 @@ fn callBuiltin(ctx: Ctx, name: String, args: List<Value>) -> Value {
     } else if name == "readBytes" {
         let bs = readBytes(asStr(argOf(args, 0)));
         VArray(arrayNew(map(|n: Int| VInt(n), arrayToList(bs))))
+    } else if name == "mkdir" {
+        mkdir(asStr(argOf(args, 0)));
+        VUnit
+    } else if name == "copyFile" {
+        copyFile(asStr(argOf(args, 0)), asStr(argOf(args, 1)));
+        VUnit
+    } else if name == "chmod" {
+        chmod(asStr(argOf(args, 0)), asInt(argOf(args, 1)));
+        VUnit
+    } else if name == "pathExists" {
+        VBool(pathExists(asStr(argOf(args, 0))))
+    } else if name == "removePath" {
+        removePath(asStr(argOf(args, 0)));
+        VUnit
+    } else if name == "listDir" {
+        stringsToTargetList(listDir(asStr(argOf(args, 0))))
+    } else if name == "checkFile" {
+        checkFile(asStr(argOf(args, 0)));
+        VUnit
+    } else if name == "downloadFile" {
+        downloadFile(asStr(argOf(args, 0)), asStr(argOf(args, 1)));
+        VUnit
+    } else if name == "runFile" {
+        runFile(asStr(argOf(args, 0)), listToStrings(argOf(args, 1)));
+        VUnit
     } else if name == "strChars" {
         stringsToTargetList(strChars(asStr(argOf(args, 0))))
     } else if name == "strContains" {
