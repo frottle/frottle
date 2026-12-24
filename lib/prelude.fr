@@ -270,3 +270,56 @@ pub fn sum(xs: List<Int>) -> Int {
 pub fn product(xs: List<Int>) -> Int {
     foldl(|acc: Int, x: Int| acc * x, 1, xs)
 }
+
+pub fn optionOr<T>(fallback: T, o: Option<T>) -> T {
+    match o {
+        None => fallback,
+        Some(x) => x,
+    }
+}
+
+pub fn resultBind<E, T, U>(r: Result<E, T>, f: fn(T) -> Result<E, U>) -> Result<E, U> {
+    match r {
+        Err(e) => Err(e),
+        Ok(x) => f(x),
+    }
+}
+
+pub fn resultOr<E, T>(fallback: T, r: Result<E, T>) -> T {
+    match r {
+        Err(_) => fallback,
+        Ok(x) => x,
+    }
+}
+
+pub fn resultMapError<E, F, T>(f: fn(E) -> F, r: Result<E, T>) -> Result<F, T> {
+    match r {
+        Err(e) => Err(f(e)),
+        Ok(x) => Ok(x),
+    }
+}
+
+pub fn partition<T>(p: fn(T) -> Bool, xs: List<T>) -> (List<T>, List<T>) {
+    match xs {
+        Nil => (Nil, Nil),
+        Cons(x, rest) => {
+            let (yes, no) = partition(p, rest);
+            if p(x) {
+                (Cons(x, yes), no)
+            } else {
+                (yes, Cons(x, no))
+            }
+        },
+    }
+}
+
+fn findIndexFrom<T>(p: fn(T) -> Bool, xs: List<T>, i: Int) -> Option<Int> {
+    match xs {
+        Nil => None,
+        Cons(x, rest) => if p(x) { Some(i) } else { findIndexFrom(p, rest, i + 1) },
+    }
+}
+
+pub fn findIndex<T>(p: fn(T) -> Bool, xs: List<T>) -> Option<Int> {
+    findIndexFrom(p, xs, 0)
+}
