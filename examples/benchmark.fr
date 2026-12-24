@@ -10,130 +10,135 @@
 // Each section prints a checksum and elapsed milliseconds so runs can be
 // compared across builds and implementations.
 
-struct Big {
-    a: Int,
-    b: Int,
-    c: Int,
-    d: Int,
-    e: Int,
-    f: Int,
-}
+IDENTIFICATION DIVISION.
+PROGRAM-ID. benchmark.
 
-#[unconfined]
-fn benchListSum() -> Int {
-    let start = nowNanos(());
-    let xs = range(1, 1500);
-    let total = sum(xs);
-    let end = nowNanos(());
-    println("list_sum ms=" ++ intToStr((end - start) / 1000000) ++ " checksum=" ++ intToStr(total));
-    total
-}
+DATA DIVISION.
+WORKING-STORAGE SECTION.
 
-#[unconfined]
-fn benchMapFilter() -> Int {
-    let start = nowNanos(());
-    let xs = range(1, 500);
-    let mapped = map(|x: Int| x * 2, xs);
-    let filtered = filter(|x: Int| x % 4 == 0, mapped);
-    let total = sum(filtered);
-    let end = nowNanos(());
-    let ms = intToStr((end - start) / 1000000);
-    println("map_filter ms=" ++ ms ++ " checksum=" ++ intToStr(total));
-    total
-}
+DEFINE RECORD Big WITH
+    a AS Int,
+    b AS Int,
+    c AS Int,
+    d AS Int,
+    e AS Int,
+    f AS Int
+END RECORD.
 
-fn quantLoop(a: List<Int>, b: List<Int>, n: Int, acc: Int) -> Int {
-    if n <= 0 {
-        acc
-    } else {
-        quantLoop(a, b, n - 1, acc + u8DotI8(a, b))
-    }
-}
+PROCEDURE DIVISION.
 
-#[unconfined]
-fn benchQuantizedDot() -> Int {
-    let a = range(0, 255);
-    let b = map(|x: Int| (x % 127) - 63, range(0, 255));
-    let start = nowNanos(());
-    let total = quantLoop(a, b, 200, 0);
-    let end = nowNanos(());
-    let ms = intToStr((end - start) / 1000000);
-    println("quantized_dot ms=" ++ ms ++ " checksum=" ++ intToStr(total));
-    total
-}
+DEFINE UNCONFINED FUNCTION benchListSum GIVING Int.
+    LET start BE nowNanos().
+    LET xs BE range(1, 1500).
+    LET total BE sum(xs).
+    LET end BE nowNanos().
+    PERFORM println("list_sum ms=" JOINED WITH intToStr((end MINUS start) DIVIDED BY 1000000)
+        JOINED WITH " checksum=" JOINED WITH intToStr(total)).
+    GIVE total.
+END FUNCTION.
 
-#[unconfined]
-fn diffLoop(s: Space<Big>, n: Int) -> Unit {
-    if n <= 0 {
-        ()
-    } else {
-        spaceUpdate(s, Big { a: 1, b: n, c: 3, d: 4, e: 5, f: 6 });
-        diffLoop(s, n - 1)
-    }
-}
+DEFINE UNCONFINED FUNCTION benchMapFilter GIVING Int.
+    LET start BE nowNanos().
+    LET xs BE range(1, 500).
+    LET mapped BE map(WITH x AS Int GIVE x TIMES 2, xs).
+    LET filtered BE filter(WITH x AS Int GIVE x MODULO 4 IS EQUAL TO 0, mapped).
+    LET total BE sum(filtered).
+    LET end BE nowNanos().
+    LET ms BE intToStr((end MINUS start) DIVIDED BY 1000000).
+    PERFORM println("map_filter ms=" JOINED WITH ms JOINED WITH " checksum=" JOINED WITH intToStr(
+        total)).
+    GIVE total.
+END FUNCTION.
 
-#[unconfined]
-fn benchDiffMemory() -> Int {
-    memoryResetStats(());
-    let start = nowNanos(());
-    let s = spaceNew(Big { a: 1, b: 2, c: 3, d: 4, e: 5, f: 6 });
-    diffLoop(s, 200);
-    let v = spaceRead(s);
-    let end = nowNanos(());
-    let ms = intToStr((end - start) / 1000000);
-    println("diff_memory ms=" ++ ms ++ " b=" ++ intToStr(v.b) ++ " "
-        ++ memoryStats(()));
-    v.b
-}
+DEFINE FUNCTION quantLoop TAKING a AS List<Int> AND b AS List<Int> AND n AS Int AND acc AS Int
+    GIVING Int.
+    IF n IS AT MOST 0 THEN
+        GIVE acc.
+    OTHERWISE
+        GIVE quantLoop(a, b, n MINUS 1, acc PLUS u8DotI8(a, b)).
+    END IF.
+END FUNCTION.
 
-#[unconfined]
-fn normalLoop(s: Space<Big>, n: Int) -> Unit {
-    if n <= 0 {
-        ()
-    } else {
-        spaceUpdateNormal(s, Big { a: 1, b: n, c: 3, d: 4, e: 5, f: 6 });
-        normalLoop(s, n - 1)
-    }
-}
+DEFINE UNCONFINED FUNCTION benchQuantizedDot GIVING Int.
+    LET a BE range(0, 255).
+    LET b BE map(WITH x AS Int GIVE x MODULO 127 MINUS 63, range(0, 255)).
+    LET start BE nowNanos().
+    LET total BE quantLoop(a, b, 200, 0).
+    LET end BE nowNanos().
+    LET ms BE intToStr((end MINUS start) DIVIDED BY 1000000).
+    PERFORM println("quantized_dot ms=" JOINED WITH ms JOINED WITH " checksum=" JOINED WITH
+        intToStr(total)).
+    GIVE total.
+END FUNCTION.
 
-#[unconfined]
-fn benchNormalMemory() -> Int {
-    memoryResetStats(());
-    let start = nowNanos(());
-    let s = spaceNew(Big { a: 1, b: 2, c: 3, d: 4, e: 5, f: 6 });
-    normalLoop(s, 200);
-    let v = spaceRead(s);
-    let end = nowNanos(());
-    let ms = intToStr((end - start) / 1000000);
-    println("normal_memory ms=" ++ ms ++ " b=" ++ intToStr(v.b) ++ " "
-        ++ memoryStats(()));
-    v.b
-}
+DEFINE UNCONFINED FUNCTION diffLoop TAKING s AS Space<Big> AND n AS Int GIVING Unit.
+    IF n IS AT MOST 0 THEN
+        GIVE().
+    OTHERWISE
+        PERFORM spaceUpdate(s, Big WITH a AS 1, b AS n, c AS 3, d AS 4, e AS 5, f AS 6 END WITH).
+        GIVE diffLoop(s, n MINUS 1).
+    END IF.
+END FUNCTION.
 
-fn floatLoop(n: Int, acc: Float) -> Float {
-    if n <= 0 {
-        acc
-    } else {
-        floatLoop(n - 1, acc + erf(0.001 * intToFloat(n)))
-    }
-}
+DEFINE UNCONFINED FUNCTION benchDiffMemory GIVING Int.
+    PERFORM memoryResetStats().
+    LET start BE nowNanos().
+    LET s BE spaceNew(Big WITH a AS 1, b AS 2, c AS 3, d AS 4, e AS 5, f AS 6 END WITH).
+    PERFORM diffLoop(s, 200).
+    LET v BE spaceRead(s).
+    LET end BE nowNanos().
+    LET ms BE intToStr((end MINUS start) DIVIDED BY 1000000).
+    PERFORM println("diff_memory ms=" JOINED WITH ms JOINED WITH " b=" JOINED WITH intToStr(b OF v)
+        JOINED WITH " " JOINED WITH memoryStats()).
+    GIVE b OF v.
+END FUNCTION.
 
-#[unconfined]
-fn benchFloatMath() -> Int {
-    let start = nowNanos(());
-    let r = floatLoop(1500, 0.0);
-    let end = nowNanos(());
-    println("float_math ms=" ++ intToStr((end - start) / 1000000) ++ " checksum=" ++ floatToStr(r));
-    floatToInt(r * 1000.0)
-}
+DEFINE UNCONFINED FUNCTION normalLoop TAKING s AS Space<Big> AND n AS Int GIVING Unit.
+    IF n IS AT MOST 0 THEN
+        GIVE().
+    OTHERWISE
+        PERFORM spaceUpdateNormal(s, Big WITH a AS 1, b AS n, c AS 3, d AS 4, e AS 5, f AS 6 END
+            WITH).
+        GIVE normalLoop(s, n MINUS 1).
+    END IF.
+END FUNCTION.
 
-#[unconfined]
-fn main() -> Unit {
-    let a = benchListSum();
-    let b = benchMapFilter();
-    let c = benchQuantizedDot();
-    let d = benchDiffMemory();
-    let e = benchNormalMemory();
-    let f = benchFloatMath();
-    println("total_checksum=" ++ intToStr(a + b + c + d + e + f));
-}
+DEFINE UNCONFINED FUNCTION benchNormalMemory GIVING Int.
+    PERFORM memoryResetStats().
+    LET start BE nowNanos().
+    LET s BE spaceNew(Big WITH a AS 1, b AS 2, c AS 3, d AS 4, e AS 5, f AS 6 END WITH).
+    PERFORM normalLoop(s, 200).
+    LET v BE spaceRead(s).
+    LET end BE nowNanos().
+    LET ms BE intToStr((end MINUS start) DIVIDED BY 1000000).
+    PERFORM println("normal_memory ms=" JOINED WITH ms JOINED WITH " b=" JOINED WITH intToStr(b OF
+        v) JOINED WITH " " JOINED WITH memoryStats()).
+    GIVE b OF v.
+END FUNCTION.
+
+DEFINE FUNCTION floatLoop TAKING n AS Int AND acc AS Float GIVING Float.
+    IF n IS AT MOST 0 THEN
+        GIVE acc.
+    OTHERWISE
+        GIVE floatLoop(n MINUS 1, acc PLUS erf(0.001 TIMES intToFloat(n))).
+    END IF.
+END FUNCTION.
+
+DEFINE UNCONFINED FUNCTION benchFloatMath GIVING Int.
+    LET start BE nowNanos().
+    LET r BE floatLoop(1500, 0.0).
+    LET end BE nowNanos().
+    PERFORM println("float_math ms=" JOINED WITH intToStr((end MINUS start) DIVIDED BY 1000000)
+        JOINED WITH " checksum=" JOINED WITH floatToStr(r)).
+    GIVE floatToInt(r TIMES 1000.0).
+END FUNCTION.
+
+DEFINE UNCONFINED FUNCTION main GIVING Unit.
+    LET a BE benchListSum().
+    LET b BE benchMapFilter().
+    LET c BE benchQuantizedDot().
+    LET d BE benchDiffMemory().
+    LET e BE benchNormalMemory().
+    LET f BE benchFloatMath().
+    PERFORM println("total_checksum=" JOINED WITH intToStr(a PLUS b PLUS c PLUS d PLUS e PLUS f)).
+END FUNCTION.

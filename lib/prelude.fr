@@ -2,324 +2,467 @@
 //
 // Frottle standard prelude.
 
-pub enum List<T> {
-    Nil,
-    Cons(T, List<T>),
-}
+IDENTIFICATION DIVISION.
+PROGRAM-ID. prelude.
 
-pub enum Option<T> {
-    None,
-    Some(T),
-}
+DATA DIVISION.
+WORKING-STORAGE SECTION.
 
-pub enum Result<E, T> {
-    Err(E),
-    Ok(T),
-}
+DEFINE TYPE List<T> IS ONE OF
+    Nil
+    OR Cons OF T AND List<T>
+END TYPE.
 
-pub fn id<T>(x: T) -> T {
-    x
-}
+DEFINE TYPE Option<T> IS ONE OF
+    None
+    OR Some OF T
+END TYPE.
 
-pub fn constant<T, U>(x: T, _y: U) -> T {
-    x
-}
+DEFINE TYPE Result<E, T> IS ONE OF
+    Err OF E
+    OR Ok OF T
+END TYPE.
 
-pub fn compose<A, B, C>(f: fn(B) -> C, g: fn(A) -> B, x: A) -> C {
-    f(g(x))
-}
+PROCEDURE DIVISION.
 
-pub fn flip<A, B, C>(f: fn(A, B) -> C, x: B, y: A) -> C {
-    f(y, x)
-}
+DEFINE FUNCTION id<T> TAKING x AS T GIVING T.
+    GIVE x.
+END FUNCTION.
 
-pub fn fst<A, B>(p: (A, B)) -> A {
-    match p {
-        (a, _) => a,
-    }
-}
+DEFINE FUNCTION constant<T, U> TAKING x AS T AND _y AS U GIVING T.
+    GIVE x.
+END FUNCTION.
 
-pub fn snd<A, B>(p: (A, B)) -> B {
-    match p {
-        (_, b) => b,
-    }
-}
+DEFINE FUNCTION compose<A, B, C> TAKING f AS FUNCTION TAKING B GIVING C AND g AS FUNCTION TAKING A
+    GIVING B AND x AS A GIVING C.
+    GIVE f(g(x)).
+END FUNCTION.
 
-#[total]
-pub fn length<T>(xs: List<T>) -> Int {
-    match xs {
-        Nil => 0,
-        Cons(_, rest) => 1 + length(rest),
-    }
-}
+DEFINE FUNCTION flip<A, B, C> TAKING f AS FUNCTION TAKING A AND B GIVING C AND x AS B AND y AS A
+    GIVING C.
+    GIVE f(y, x).
+END FUNCTION.
 
-pub fn map<T, U>(f: fn(T) -> U, xs: List<T>) -> List<U> {
-    match xs {
-        Nil => Nil,
-        Cons(x, rest) => Cons(f(x), map(f, rest)),
-    }
-}
+DEFINE FUNCTION fst<A, B> TAKING p AS (A, B) GIVING A.
+    CONSIDER p
+        WHEN (a, ANY)
+            GIVE a.
+    END CONSIDER.
+END FUNCTION.
 
-pub fn filter<T>(p: fn(T) -> Bool, xs: List<T>) -> List<T> {
-    match xs {
-        Nil => Nil,
-        Cons(x, rest) => if p(x) { Cons(x, filter(p, rest)) } else { filter(p, rest) },
-    }
-}
+DEFINE FUNCTION snd<A, B> TAKING p AS (A, B) GIVING B.
+    CONSIDER p
+        WHEN (ANY, b)
+            GIVE b.
+    END CONSIDER.
+END FUNCTION.
 
-pub fn foldl<A, B>(f: fn(B, A) -> B, acc: B, xs: List<A>) -> B {
-    match xs {
-        Nil => acc,
-        Cons(x, rest) => foldl(f, f(acc, x), rest),
-    }
-}
+DEFINE TOTAL FUNCTION length<T> TAKING xs AS List<T> GIVING Int.
+    CONSIDER xs
+        WHEN []
+            GIVE 0.
+        WHEN Cons(ANY, rest)
+            GIVE 1 PLUS length(rest).
+    END CONSIDER.
+END FUNCTION.
 
-pub fn foldr<A, B>(f: fn(A, B) -> B, acc: B, xs: List<A>) -> B {
-    match xs {
-        Nil => acc,
-        Cons(x, rest) => f(x, foldr(f, acc, rest)),
-    }
-}
+DEFINE FUNCTION map<T, U> TAKING f AS FUNCTION TAKING T GIVING U AND xs AS List<T> GIVING List<U>.
+    CONSIDER xs
+        WHEN []
+            GIVE Nil.
+        WHEN Cons(x, rest)
+            GIVE Cons(f(x), map(f, rest)).
+    END CONSIDER.
+END FUNCTION.
 
-pub fn append<T>(xs: List<T>, ys: List<T>) -> List<T> {
-    match xs {
-        Nil => ys,
-        Cons(x, rest) => Cons(x, append(rest, ys)),
-    }
-}
+DEFINE FUNCTION filter<T> TAKING p AS FUNCTION TAKING T GIVING Bool AND xs AS List<T> GIVING List<
+    T>.
+    CONSIDER xs
+        WHEN []
+            GIVE Nil.
+        WHEN Cons(x, rest)
+            IF p(x) THEN
+                GIVE Cons(x, filter(p, rest)).
+            OTHERWISE
+                GIVE filter(p, rest).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
 
-pub fn reverse<T>(xs: List<T>) -> List<T> {
-    foldl(|acc: List<T>, x: T| Cons(x, acc), Nil, xs)
-}
+DEFINE FUNCTION foldl<A, B> TAKING f AS FUNCTION TAKING B AND A GIVING B AND acc AS B AND xs AS
+    List<A> GIVING B.
+    CONSIDER xs
+        WHEN []
+            GIVE acc.
+        WHEN Cons(x, rest)
+            GIVE foldl(f, f(acc, x), rest).
+    END CONSIDER.
+END FUNCTION.
 
-pub fn head<T>(xs: List<T>) -> Option<T> {
-    match xs {
-        Nil => None,
-        Cons(x, _) => Some(x),
-    }
-}
+DEFINE FUNCTION foldr<A, B> TAKING f AS FUNCTION TAKING A AND B GIVING B AND acc AS B AND xs AS
+    List<A> GIVING B.
+    CONSIDER xs
+        WHEN []
+            GIVE acc.
+        WHEN Cons(x, rest)
+            GIVE f(x, foldr(f, acc, rest)).
+    END CONSIDER.
+END FUNCTION.
 
-pub fn tail<T>(xs: List<T>) -> Option<List<T>> {
-    match xs {
-        Nil => None,
-        Cons(_, rest) => Some(rest),
-    }
-}
+DEFINE FUNCTION append<T> TAKING xs AS List<T> AND ys AS List<T> GIVING List<T>.
+    CONSIDER xs
+        WHEN []
+            GIVE ys.
+        WHEN Cons(x, rest)
+            GIVE Cons(x, append(rest, ys)).
+    END CONSIDER.
+END FUNCTION.
 
-pub fn zip<A, B>(xs: List<A>, ys: List<B>) -> List<(A, B)> {
-    match xs {
-        Nil => Nil,
-        Cons(x, xr) => match ys {
-            Nil => Nil,
-            Cons(y, yr) => Cons((x, y), zip(xr, yr)),
-        },
-    }
-}
+DEFINE FUNCTION reverse<T> TAKING xs AS List<T> GIVING List<T>.
+    GIVE foldl(WITH acc AS List<T> AND x AS T GIVE Cons(x, acc), Nil, xs).
+END FUNCTION.
 
-pub fn take<T>(n: Int, xs: List<T>) -> List<T> {
-    if n <= 0 {
-        Nil
-    } else {
-        match xs {
-            Nil => Nil,
-            Cons(x, rest) => Cons(x, take(n - 1, rest)),
-        }
-    }
-}
+DEFINE FUNCTION head<T> TAKING xs AS List<T> GIVING Option<T>.
+    CONSIDER xs
+        WHEN []
+            GIVE None.
+        WHEN Cons(x, ANY)
+            GIVE Some(x).
+    END CONSIDER.
+END FUNCTION.
 
-pub fn drop<T>(n: Int, xs: List<T>) -> List<T> {
-    if n <= 0 {
-        xs
-    } else {
-        match xs {
-            Nil => Nil,
-            Cons(_, rest) => drop(n - 1, rest),
-        }
-    }
-}
+DEFINE FUNCTION tail<T> TAKING xs AS List<T> GIVING Option<List<T>>.
+    CONSIDER xs
+        WHEN []
+            GIVE None.
+        WHEN Cons(ANY, rest)
+            GIVE Some(rest).
+    END CONSIDER.
+END FUNCTION.
 
-pub fn takeWhile<T>(p: fn(T) -> Bool, xs: List<T>) -> List<T> {
-    match xs {
-        Nil => Nil,
-        Cons(x, rest) => if p(x) { Cons(x, takeWhile(p, rest)) } else { Nil },
-    }
-}
+DEFINE FUNCTION zip<A, B> TAKING xs AS List<A> AND ys AS List<B> GIVING List<(A, B)>.
+    CONSIDER xs
+        WHEN []
+            GIVE Nil.
+        WHEN Cons(x, xr)
+            CONSIDER ys
+                WHEN []
+                    GIVE Nil.
+                WHEN Cons(y, yr)
+                    GIVE Cons((x, y), zip(xr, yr)).
+            END CONSIDER.
+    END CONSIDER.
+END FUNCTION.
 
-pub fn dropWhile<T>(p: fn(T) -> Bool, xs: List<T>) -> List<T> {
-    match xs {
-        Nil => Nil,
-        Cons(x, rest) => if p(x) { dropWhile(p, rest) } else { Cons(x, rest) },
-    }
-}
+DEFINE FUNCTION take<T> TAKING n AS Int AND xs AS List<T> GIVING List<T>.
+    IF n IS AT MOST 0 THEN
+        GIVE Nil.
+    OTHERWISE
+        CONSIDER xs
+            WHEN []
+                GIVE Nil.
+            WHEN Cons(x, rest)
+                GIVE Cons(x, take(n MINUS 1, rest)).
+        END CONSIDER.
+    END IF.
+END FUNCTION.
 
-pub fn any<T>(p: fn(T) -> Bool, xs: List<T>) -> Bool {
-    match xs {
-        Nil => false,
-        Cons(x, rest) => if p(x) { true } else { any(p, rest) },
-    }
-}
+DEFINE FUNCTION drop<T> TAKING n AS Int AND xs AS List<T> GIVING List<T>.
+    IF n IS AT MOST 0 THEN
+        GIVE xs.
+    OTHERWISE
+        CONSIDER xs
+            WHEN []
+                GIVE Nil.
+            WHEN Cons(ANY, rest)
+                GIVE drop(n MINUS 1, rest).
+        END CONSIDER.
+    END IF.
+END FUNCTION.
 
-pub fn all<T>(p: fn(T) -> Bool, xs: List<T>) -> Bool {
-    match xs {
-        Nil => true,
-        Cons(x, rest) => if p(x) { all(p, rest) } else { false },
-    }
-}
+DEFINE FUNCTION takeWhile<T> TAKING p AS FUNCTION TAKING T GIVING Bool AND xs AS List<T> GIVING
+    List<T>.
+    CONSIDER xs
+        WHEN []
+            GIVE Nil.
+        WHEN Cons(x, rest)
+            IF p(x) THEN
+                GIVE Cons(x, takeWhile(p, rest)).
+            OTHERWISE
+                GIVE Nil.
+            END IF.
+    END CONSIDER.
+END FUNCTION.
 
-pub fn elem<T>(x: T, xs: List<T>) -> Bool {
-    match xs {
-        Nil => false,
-        Cons(y, rest) => if x == y { true } else { elem(x, rest) },
-    }
-}
+DEFINE FUNCTION dropWhile<T> TAKING p AS FUNCTION TAKING T GIVING Bool AND xs AS List<T> GIVING
+    List<T>.
+    CONSIDER xs
+        WHEN []
+            GIVE Nil.
+        WHEN Cons(x, rest)
+            IF p(x) THEN
+                GIVE dropWhile(p, rest).
+            OTHERWISE
+                GIVE Cons(x, rest).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
 
-pub fn find<T>(p: fn(T) -> Bool, xs: List<T>) -> Option<T> {
-    match xs {
-        Nil => None,
-        Cons(x, rest) => if p(x) { Some(x) } else { find(p, rest) },
-    }
-}
+DEFINE FUNCTION any<T> TAKING p AS FUNCTION TAKING T GIVING Bool AND xs AS List<T> GIVING Bool.
+    CONSIDER xs
+        WHEN []
+            GIVE FALSE.
+        WHEN Cons(x, rest)
+            IF p(x) THEN
+                GIVE TRUE.
+            OTHERWISE
+                GIVE any(p, rest).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
 
-pub fn concat<T>(xss: List<List<T>>) -> List<T> {
-    match xss {
-        Nil => Nil,
-        Cons(xs, rest) => append(xs, concat(rest)),
-    }
-}
+DEFINE FUNCTION all<T> TAKING p AS FUNCTION TAKING T GIVING Bool AND xs AS List<T> GIVING Bool.
+    CONSIDER xs
+        WHEN []
+            GIVE TRUE.
+        WHEN Cons(x, rest)
+            IF p(x) THEN
+                GIVE all(p, rest).
+            OTHERWISE
+                GIVE FALSE.
+            END IF.
+    END CONSIDER.
+END FUNCTION.
 
-pub fn concatMap<A, B>(f: fn(A) -> List<B>, xs: List<A>) -> List<B> {
-    concat(map(f, xs))
-}
+DEFINE FUNCTION elem<T> TAKING x AS T AND xs AS List<T> GIVING Bool.
+    CONSIDER xs
+        WHEN []
+            GIVE FALSE.
+        WHEN Cons(y, rest)
+            IF x IS EQUAL TO y THEN
+                GIVE TRUE.
+            OTHERWISE
+                GIVE elem(x, rest).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
 
-pub fn rangeFrom(lo: Int, hi: Int) -> List<Int> {
-    if lo > hi { Nil } else { Cons(lo, rangeFrom(lo + 1, hi)) }
-}
+DEFINE FUNCTION find<T> TAKING p AS FUNCTION TAKING T GIVING Bool AND xs AS List<T> GIVING Option<
+    T>.
+    CONSIDER xs
+        WHEN []
+            GIVE None.
+        WHEN Cons(x, rest)
+            IF p(x) THEN
+                GIVE Some(x).
+            OTHERWISE
+                GIVE find(p, rest).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
 
-pub fn range(lo: Int, hi: Int) -> List<Int> {
-    rangeFrom(lo, hi)
-}
+DEFINE FUNCTION concat<T> TAKING xss AS List<List<T>> GIVING List<T>.
+    CONSIDER xss
+        WHEN []
+            GIVE Nil.
+        WHEN Cons(xs, rest)
+            GIVE append(xs, concat(rest)).
+    END CONSIDER.
+END FUNCTION.
 
-pub fn repeat<T>(x: T, n: Int) -> List<T> {
-    if n <= 0 { Nil } else { Cons(x, repeat(x, n - 1)) }
-}
+DEFINE FUNCTION concatMap<A, B> TAKING f AS FUNCTION TAKING A GIVING List<B> AND xs AS List<A>
+    GIVING List<B>.
+    GIVE concat(map(f, xs)).
+END FUNCTION.
 
-pub fn iterate<T>(f: fn(T) -> T, x: T, n: Int) -> List<T> {
-    if n <= 0 { Nil } else { Cons(x, iterate(f, f(x), n - 1)) }
-}
+DEFINE FUNCTION rangeFrom TAKING lo AS Int AND hi AS Int GIVING List<Int>.
+    IF lo IS GREATER THAN hi THEN
+        GIVE Nil.
+    OTHERWISE
+        GIVE Cons(lo, rangeFrom(lo PLUS 1, hi)).
+    END IF.
+END FUNCTION.
 
-pub fn even(n: Int) -> Bool {
-    n % 2 == 0
-}
+DEFINE FUNCTION range TAKING lo AS Int AND hi AS Int GIVING List<Int>.
+    GIVE rangeFrom(lo, hi).
+END FUNCTION.
 
-pub fn odd(n: Int) -> Bool {
-    n % 2 != 0
-}
+DEFINE FUNCTION repeat<T> TAKING x AS T AND n AS Int GIVING List<T>.
+    IF n IS AT MOST 0 THEN
+        GIVE Nil.
+    OTHERWISE
+        GIVE Cons(x, repeat(x, n MINUS 1)).
+    END IF.
+END FUNCTION.
 
-pub fn abs(n: Int) -> Int {
-    if n < 0 { -n } else { n }
-}
+DEFINE FUNCTION iterate<T> TAKING f AS FUNCTION TAKING T GIVING T AND x AS T AND n AS Int GIVING
+    List<T>.
+    IF n IS AT MOST 0 THEN
+        GIVE Nil.
+    OTHERWISE
+        GIVE Cons(x, iterate(f, f(x), n MINUS 1)).
+    END IF.
+END FUNCTION.
 
-pub fn max(a: Int, b: Int) -> Int {
-    if a > b { a } else { b }
-}
+DEFINE FUNCTION even TAKING n AS Int GIVING Bool.
+    GIVE n MODULO 2 IS EQUAL TO 0.
+END FUNCTION.
 
-pub fn min(a: Int, b: Int) -> Int {
-    if a < b { a } else { b }
-}
+DEFINE FUNCTION odd TAKING n AS Int GIVING Bool.
+    GIVE n MODULO 2 IS NOT EQUAL TO 0.
+END FUNCTION.
 
-pub fn succ(n: Int) -> Int {
-    n + 1
-}
+DEFINE FUNCTION abs TAKING n AS Int GIVING Int.
+    IF n IS LESS THAN 0 THEN
+        GIVE NEGATIVE n.
+    OTHERWISE
+        GIVE n.
+    END IF.
+END FUNCTION.
 
-pub fn pred(n: Int) -> Int {
-    n - 1
-}
+DEFINE FUNCTION max TAKING a AS Int AND b AS Int GIVING Int.
+    IF a IS GREATER THAN b THEN
+        GIVE a.
+    OTHERWISE
+        GIVE b.
+    END IF.
+END FUNCTION.
 
-pub fn optionMap<T, U>(f: fn(T) -> U, o: Option<T>) -> Option<U> {
-    match o {
-        None => None,
-        Some(x) => Some(f(x)),
-    }
-}
+DEFINE FUNCTION min TAKING a AS Int AND b AS Int GIVING Int.
+    IF a IS LESS THAN b THEN
+        GIVE a.
+    OTHERWISE
+        GIVE b.
+    END IF.
+END FUNCTION.
 
-pub fn optionBind<T, U>(o: Option<T>, f: fn(T) -> Option<U>) -> Option<U> {
-    match o {
-        None => None,
-        Some(x) => f(x),
-    }
-}
+DEFINE FUNCTION succ TAKING n AS Int GIVING Int.
+    GIVE n PLUS 1.
+END FUNCTION.
 
-pub fn resultMap<E, T, U>(f: fn(T) -> U, r: Result<E, T>) -> Result<E, U> {
-    match r {
-        Err(e) => Err(e),
-        Ok(x) => Ok(f(x)),
-    }
-}
+DEFINE FUNCTION pred TAKING n AS Int GIVING Int.
+    GIVE n MINUS 1.
+END FUNCTION.
 
-pub fn lookup<K, V>(key: K, pairs: List<(K, V)>) -> Option<V> {
-    match pairs {
-        Nil => None,
-        Cons((k, v), rest) => if k == key { Some(v) } else { lookup(key, rest) },
-    }
-}
+DEFINE FUNCTION optionMap<T, U> TAKING f AS FUNCTION TAKING T GIVING U AND o AS Option<T> GIVING
+    Option<U>.
+    CONSIDER o
+        WHEN None
+            GIVE None.
+        WHEN Some(x)
+            GIVE Some(f(x)).
+    END CONSIDER.
+END FUNCTION.
 
-pub fn sum(xs: List<Int>) -> Int {
-    foldl(|acc: Int, x: Int| acc + x, 0, xs)
-}
+DEFINE FUNCTION optionBind<T, U> TAKING o AS Option<T> AND f AS FUNCTION TAKING T GIVING Option<U>
+    GIVING Option<U>.
+    CONSIDER o
+        WHEN None
+            GIVE None.
+        WHEN Some(x)
+            GIVE f(x).
+    END CONSIDER.
+END FUNCTION.
 
-pub fn product(xs: List<Int>) -> Int {
-    foldl(|acc: Int, x: Int| acc * x, 1, xs)
-}
+DEFINE FUNCTION resultMap<E, T, U> TAKING f AS FUNCTION TAKING T GIVING U AND r AS Result<E, T>
+    GIVING Result<E, U>.
+    CONSIDER r
+        WHEN Err(e)
+            GIVE Err(e).
+        WHEN Ok(x)
+            GIVE Ok(f(x)).
+    END CONSIDER.
+END FUNCTION.
 
-pub fn optionOr<T>(fallback: T, o: Option<T>) -> T {
-    match o {
-        None => fallback,
-        Some(x) => x,
-    }
-}
+DEFINE FUNCTION lookup<K, V> TAKING key AS K AND pairs AS List<(K, V)> GIVING Option<V>.
+    CONSIDER pairs
+        WHEN []
+            GIVE None.
+        WHEN Cons((k, v), rest)
+            IF k IS EQUAL TO key THEN
+                GIVE Some(v).
+            OTHERWISE
+                GIVE lookup(key, rest).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
 
-pub fn resultBind<E, T, U>(r: Result<E, T>, f: fn(T) -> Result<E, U>) -> Result<E, U> {
-    match r {
-        Err(e) => Err(e),
-        Ok(x) => f(x),
-    }
-}
+DEFINE FUNCTION sum TAKING xs AS List<Int> GIVING Int.
+    GIVE foldl(WITH acc AS Int AND x AS Int GIVE acc PLUS x, 0, xs).
+END FUNCTION.
 
-pub fn resultOr<E, T>(fallback: T, r: Result<E, T>) -> T {
-    match r {
-        Err(_) => fallback,
-        Ok(x) => x,
-    }
-}
+DEFINE FUNCTION product TAKING xs AS List<Int> GIVING Int.
+    GIVE foldl(WITH acc AS Int AND x AS Int GIVE acc TIMES x, 1, xs).
+END FUNCTION.
 
-pub fn resultMapError<E, F, T>(f: fn(E) -> F, r: Result<E, T>) -> Result<F, T> {
-    match r {
-        Err(e) => Err(f(e)),
-        Ok(x) => Ok(x),
-    }
-}
+DEFINE FUNCTION optionOr<T> TAKING fallback AS T AND o AS Option<T> GIVING T.
+    CONSIDER o
+        WHEN None
+            GIVE fallback.
+        WHEN Some(x)
+            GIVE x.
+    END CONSIDER.
+END FUNCTION.
 
-pub fn partition<T>(p: fn(T) -> Bool, xs: List<T>) -> (List<T>, List<T>) {
-    match xs {
-        Nil => (Nil, Nil),
-        Cons(x, rest) => {
-            let (yes, no) = partition(p, rest);
-            if p(x) {
-                (Cons(x, yes), no)
-            } else {
-                (yes, Cons(x, no))
-            }
-        },
-    }
-}
+DEFINE FUNCTION resultBind<E, T, U> TAKING r AS Result<E, T> AND f AS FUNCTION TAKING T GIVING
+    Result<E, U> GIVING Result<E, U>.
+    CONSIDER r
+        WHEN Err(e)
+            GIVE Err(e).
+        WHEN Ok(x)
+            GIVE f(x).
+    END CONSIDER.
+END FUNCTION.
 
-fn findIndexFrom<T>(p: fn(T) -> Bool, xs: List<T>, i: Int) -> Option<Int> {
-    match xs {
-        Nil => None,
-        Cons(x, rest) => if p(x) { Some(i) } else { findIndexFrom(p, rest, i + 1) },
-    }
-}
+DEFINE FUNCTION resultOr<E, T> TAKING fallback AS T AND r AS Result<E, T> GIVING T.
+    CONSIDER r
+        WHEN Err(ANY)
+            GIVE fallback.
+        WHEN Ok(x)
+            GIVE x.
+    END CONSIDER.
+END FUNCTION.
 
-pub fn findIndex<T>(p: fn(T) -> Bool, xs: List<T>) -> Option<Int> {
-    findIndexFrom(p, xs, 0)
-}
+DEFINE FUNCTION resultMapError<E, F, T> TAKING f AS FUNCTION TAKING E GIVING F AND r AS Result<E, T>
+    GIVING Result<F, T>.
+    CONSIDER r
+        WHEN Err(e)
+            GIVE Err(f(e)).
+        WHEN Ok(x)
+            GIVE Ok(x).
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION partition<T> TAKING p AS FUNCTION TAKING T GIVING Bool AND xs AS List<T> GIVING (
+    List<T>, List<T>).
+    CONSIDER xs
+        WHEN []
+            GIVE (Nil, Nil).
+        WHEN Cons(x, rest)
+            LET (yes, no) BE partition(p, rest).
+            IF p(x) THEN
+                GIVE (Cons(x, yes), no).
+            OTHERWISE
+                GIVE (yes, Cons(x, no)).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION findIndexFrom<T> TAKING p AS FUNCTION TAKING T GIVING Bool AND xs AS List<T> AND i
+    AS Int GIVING Option<Int>.
+    CONSIDER xs
+        WHEN []
+            GIVE None.
+        WHEN Cons(x, rest)
+            IF p(x) THEN
+                GIVE Some(i).
+            OTHERWISE
+                GIVE findIndexFrom(p, rest, i PLUS 1).
+            END IF.
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION findIndex<T> TAKING p AS FUNCTION TAKING T GIVING Bool AND xs AS List<T> GIVING
+    Option<Int>.
+    GIVE findIndexFrom(p, xs, 0).
+END FUNCTION.

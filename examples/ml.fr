@@ -2,90 +2,80 @@
 //
 // Machine learning in Frottle: linear regression + softmax on contiguous arrays.
 
-fn gradWLoop(
-    xs: Array<Float>,
-    ys: Array<Float>,
-    w: Float,
-    b: Float,
-    i: Int,
-    n: Int,
-    acc: Float,
-) -> Float {
-    if i >= n {
-        acc
-    } else {
-        let x = arrayGet(xs, i);
-        let err = x * w + b - arrayGet(ys, i);
-        gradWLoop(xs, ys, w, b, i + 1, n, acc + err * x)
-    }
-}
+IDENTIFICATION DIVISION.
+PROGRAM-ID. ml.
 
-fn gradBLoop(
-    xs: Array<Float>,
-    ys: Array<Float>,
-    w: Float,
-    b: Float,
-    i: Int,
-    n: Int,
-    acc: Float,
-) -> Float {
-    if i >= n {
-        acc
-    } else {
-        let err = arrayGet(xs, i) * w + b - arrayGet(ys, i);
-        gradBLoop(xs, ys, w, b, i + 1, n, acc + err)
-    }
-}
+DATA DIVISION.
+WORKING-STORAGE SECTION.
 
-fn trainLoop(
-    xs: Array<Float>,
-    ys: Array<Float>,
-    w: Float,
-    b: Float,
-    lr: Float,
-    epochs: Int,
-    n: Int,
-) -> (Float, Float) {
-    if epochs <= 0 {
-        (w, b)
-    } else {
-        let gw = gradWLoop(xs, ys, w, b, 0, n, 0.0) / intToFloat(n);
-        let gb = gradBLoop(xs, ys, w, b, 0, n, 0.0) / intToFloat(n);
-        trainLoop(xs, ys, w - lr * gw, b - lr * gb, lr, epochs - 1, n)
-    }
-}
+PROCEDURE DIVISION.
 
-fn mseLoop(a: Array<Float>, b: Array<Float>, i: Int, n: Int, acc: Float) -> Float {
-    if i >= n {
-        acc / intToFloat(n)
-    } else {
-        let d = arrayGet(a, i) - arrayGet(b, i);
-        mseLoop(a, b, i + 1, n, acc + d * d)
-    }
-}
+DEFINE FUNCTION gradWLoop TAKING xs AS Array<Float> AND ys AS Array<Float> AND w AS Float AND b AS
+    Float AND i AS Int AND n AS Int AND acc AS Float GIVING Float.
+    IF i IS AT LEAST n THEN
+        GIVE acc.
+    OTHERWISE
+        LET x BE arrayGet(xs, i).
+        LET err BE x TIMES w PLUS b MINUS arrayGet(ys, i).
+        GIVE gradWLoop(xs, ys, w, b, i PLUS 1, n, acc PLUS err TIMES x).
+    END IF.
+END FUNCTION.
 
-fn softmax(a: Array<Float>) -> Array<Float> {
-    let n = arrayLength(a);
-    let m = arrayFold(|acc: Float, x: Float| if x > acc { x } else { acc }, arrayGet(a, 0), a);
-    let exps = arrayMap(|x: Float| floatExp(x - m), a);
-    let total = arrayFold(|acc: Float, x: Float| acc + x, 0.0, exps);
-    arrayMap(|x: Float| x / total, exps)
-}
+DEFINE FUNCTION gradBLoop TAKING xs AS Array<Float> AND ys AS Array<Float> AND w AS Float AND b AS
+    Float AND i AS Int AND n AS Int AND acc AS Float GIVING Float.
+    IF i IS AT LEAST n THEN
+        GIVE acc.
+    OTHERWISE
+        LET err BE arrayGet(xs, i) TIMES w PLUS b MINUS arrayGet(ys, i).
+        GIVE gradBLoop(xs, ys, w, b, i PLUS 1, n, acc PLUS err).
+    END IF.
+END FUNCTION.
 
-#[unconfined]
-fn main() -> Unit {
-    let xs = arrayNew([0.0, 1.0, 2.0, 3.0, 4.0]);
-    let ys = arrayNew([1.0, 3.0, 5.0, 7.0, 9.0]);
-    let start = nowNanos(());
-    let (w, b) = trainLoop(xs, ys, 0.0, 0.0, 0.05, 600, arrayLength(xs));
-    let elapsed = (nowNanos(()) - start) / 1000000;
-    let preds = arrayMap(|x: Float| x * w + b, xs);
-    let loss = mseLoop(preds, ys, 0, arrayLength(xs), 0.0);
-    println("linear_regression w=" ++ floatToStr(w) ++ " b=" ++ floatToStr(b)
-        ++ " loss=" ++ floatToStr(loss) ++ " ms=" ++ intToStr(elapsed));
-    let logits = arrayNew([2.0, 1.0, 0.1]);
-    println("softmax=" ++ show(softmax(logits)));
-    let gelu = arrayMap(|x: Float| 0.5 * x * (1.0 + erf(x / 1.4142135623730951)), logits);
-    println("gelu=" ++ show(gelu));
-    ()
-}
+DEFINE FUNCTION trainLoop TAKING xs AS Array<Float> AND ys AS Array<Float> AND w AS Float AND b AS
+    Float AND lr AS Float AND epochs AS Int AND n AS Int GIVING (Float, Float).
+    IF epochs IS AT MOST 0 THEN
+        GIVE (w, b).
+    OTHERWISE
+        LET gw BE gradWLoop(xs, ys, w, b, 0, n, 0.0) DIVIDED BY intToFloat(n).
+        LET gb BE gradBLoop(xs, ys, w, b, 0, n, 0.0) DIVIDED BY intToFloat(n).
+        GIVE trainLoop(xs, ys, w MINUS lr TIMES gw, b MINUS lr TIMES gb, lr, epochs MINUS 1, n).
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION mseLoop TAKING a AS Array<Float> AND b AS Array<Float> AND i AS Int AND n AS Int AND
+    acc AS Float GIVING Float.
+    IF i IS AT LEAST n THEN
+        GIVE acc DIVIDED BY intToFloat(n).
+    OTHERWISE
+        LET d BE arrayGet(a, i) MINUS arrayGet(b, i).
+        GIVE mseLoop(a, b, i PLUS 1, n, acc PLUS d TIMES d).
+    END IF.
+END FUNCTION.
+
+DEFINE FUNCTION softmax TAKING a AS Array<Float> GIVING Array<Float>.
+    LET n BE arrayLength(a).
+    LET m BE arrayFold(WITH acc AS Float AND x AS Float GIVE IF x IS GREATER THAN acc THEN DO GIVE
+        x. END DO OTHERWISE DO GIVE acc. END DO END IF, arrayGet(a, 0), a).
+    LET exps BE arrayMap(WITH x AS Float GIVE floatExp(x MINUS m), a).
+    LET total BE arrayFold(WITH acc AS Float AND x AS Float GIVE acc PLUS x, 0.0, exps).
+    GIVE arrayMap(WITH x AS Float GIVE x DIVIDED BY total, exps).
+END FUNCTION.
+
+DEFINE UNCONFINED FUNCTION main GIVING Unit.
+    LET xs BE arrayNew([0.0, 1.0, 2.0, 3.0, 4.0]).
+    LET ys BE arrayNew([1.0, 3.0, 5.0, 7.0, 9.0]).
+    LET start BE nowNanos().
+    LET (w, b) BE trainLoop(xs, ys, 0.0, 0.0, 0.05, 600, arrayLength(xs)).
+    LET elapsed BE (nowNanos() MINUS start) DIVIDED BY 1000000.
+    LET preds BE arrayMap(WITH x AS Float GIVE x TIMES w PLUS b, xs).
+    LET loss BE mseLoop(preds, ys, 0, arrayLength(xs), 0.0).
+    PERFORM println("linear_regression w=" JOINED WITH floatToStr(w) JOINED WITH " b=" JOINED WITH
+        floatToStr(b) JOINED WITH " loss=" JOINED WITH floatToStr(loss) JOINED WITH " ms="
+        JOINED WITH intToStr(elapsed)).
+    LET logits BE arrayNew([2.0, 1.0, 0.1]).
+    PERFORM println("softmax=" JOINED WITH show(softmax(logits))).
+    LET gelu BE arrayMap(WITH x AS Float GIVE 0.5 TIMES x TIMES (1.0 PLUS erf(x DIVIDED BY
+        1.4142135623730951)), logits).
+    PERFORM println("gelu=" JOINED WITH show(gelu)).
+    GIVE().
+END FUNCTION.

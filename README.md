@@ -5,19 +5,23 @@
 Frottle is a working statically typed functional programming language with
 Rattle's surface feel, a pure functional core, and its own identity:
 
-- Rust-like surface syntax — `fn`, `enum`, `struct`, `match`, generics,
-  attributes, and `requires`/`ensures` contracts;
+- COBOL-like natural-language surface syntax — `IDENTIFICATION DIVISION`,
+  `DATA DIVISION`, `PROCEDURE DIVISION`, `DEFINE FUNCTION ... TAKING ... GIVING`,
+  `DEFINE TYPE ... IS ONE OF`, `DEFINE RECORD ... WITH`, `LET ... BE`,
+  `IF ... THEN ... OTHERWISE`, `CONSIDER ... WHEN`, `GIVE`, `PERFORM`,
+  `REQUIRES THAT`/`ENSURES THAT` contracts, and attributes written as
+  `DEFINE TOTAL FUNCTION`, `DEFINE UNCONFINED FUNCTION`, etc.;
 - immutable bindings and expression-oriented blocks;
 - algebraic data types and exhaustive, redundancy-checked pattern matching;
 - first-class functions, closures, and partial application;
 - Hindley–Milner type inference with explicit generic signatures;
 - recursive functions, local recursive bindings, and mutual recursion;
-- runtime-checked `requires` and `ensures` contracts with `#[contracts(off)]`
-  opt-out, static rejection of false clauses, and `#[total]` / `#[never_panics]`
-  attribute checks;
+- runtime-checked `REQUIRES THAT`/`ENSURES THAT` contracts with
+  `DEFINE NO CONTRACTS FUNCTION` opt-out, static rejection of false clauses,
+  and `DEFINE TOTAL FUNCTION` / `DEFINE NEVER PANICS FUNCTION` attribute checks;
 - purity by default with effect tracking: IO, mutable spaces, global float
-  flags, and host primitives require an explicit `#[unconfined]` annotation
-  checked by the typechecker;
+  flags, and host primitives require an explicit `DEFINE UNCONFINED FUNCTION`
+  declaration checked by the typechecker;
 - a prelude with `List`, `Option`, `Result`, and common higher-order functions;
 - contiguous `Array<T>` values with `arrayNew`, `arrayGet`, `arraySet`,
   `arrayLength`, `arraySlice`, `arrayToList`, `arrayMap`, `arrayFold`,
@@ -66,97 +70,125 @@ frmanager list
 ### Functions and recursion
 
 ```frottle
-#[total]
-pub fn fact(n: Int) -> Int
-    requires { n >= 0 }
-    ensures { result >= 1 }
-{
-    if n <= 1 { 1 } else { n * fact(n - 1) }
-}
+IDENTIFICATION DIVISION.
+PROGRAM-ID. demo.
+
+PROCEDURE DIVISION.
+
+DEFINE TOTAL FUNCTION fact TAKING n AS Int GIVING Int.
+    REQUIRES THAT n IS AT LEAST 0.
+    ENSURES THAT result IS AT LEAST 1.
+    IF n IS AT MOST 1 THEN
+        GIVE 1.
+    OTHERWISE
+        GIVE n TIMES fact(n MINUS 1).
+    END IF.
+END FUNCTION.
 ```
 
-`requires` and `ensures` are checked when a function is called. Arguments are
-in scope in both clauses, and `result` is in scope in `ensures`.
+`REQUIRES THAT` and `ENSURES THAT` are checked when a function is called.
+Arguments are in scope in both clauses, and `result` is in scope in
+`ENSURES THAT`. Operators read naturally: `IS EQUAL TO`, `IS NOT EQUAL TO`,
+`IS LESS THAN`, `IS AT MOST`, `IS GREATER THAN`, `IS AT LEAST`, `AND`, `OR`,
+`NOT`, `PLUS`, `MINUS`, `TIMES`, `DIVIDED BY`, `MODULO`, and `JOINED WITH`.
 
 ### Algebraic data types and pattern matching
 
 ```frottle
-enum Tree<T> {
-    Leaf,
-    Node(Tree<T>, T, Tree<T>),
-}
+DATA DIVISION.
+WORKING-STORAGE SECTION.
 
-pub fn size<T>(t: Tree<T>) -> Int {
-    match t {
-        Leaf => 0,
-        Node(left, _, right) => 1 + size(left) + size(right),
-    }
-}
+DEFINE TYPE Tree<T> IS ONE OF
+    Leaf
+    OR Node OF Tree<T> AND T AND Tree<T>
+END TYPE.
+
+PROCEDURE DIVISION.
+
+DEFINE FUNCTION size<T> TAKING t AS Tree<T> GIVING Int.
+    CONSIDER t
+        WHEN Leaf
+            GIVE 0.
+        WHEN Node(left, ANY, right)
+            GIVE 1 PLUS size(left) PLUS size(right).
+    END CONSIDER.
+END FUNCTION.
 ```
 
 Constructors can be written unqualified when their short name is unique
 (`Leaf`, `Node(...)`), or qualified (`Tree::Leaf`). Matches are checked for
-exhaustiveness and redundant/unreachable arms. Match arms support guards:
+exhaustiveness and redundant/unreachable arms. Match arms support guards with
+`WHERE`:
 
 ```frottle
-match n {
-    x if x < 0 => "negative",
-    0 => "zero",
-    x if x % 2 == 0 => "even",
-    _ => "odd",
-}
+CONSIDER n
+    WHEN x WHERE x IS LESS THAN 0
+        GIVE "negative".
+    WHEN 0
+        GIVE "zero".
+    WHEN x WHERE x MODULO 2 IS EQUAL TO 0
+        GIVE "even".
+    WHEN ANY
+        GIVE "odd".
+END CONSIDER.
 ```
 
 ### Structs and records
 
 ```frottle
-struct Point {
-    x: Int,
-    y: Int,
-}
+DEFINE RECORD Point WITH
+    x AS Int,
+    y AS Int
+END RECORD.
 
-pub fn normSquared(p: Point) -> Int {
-    p.x * p.x + p.y * p.y
-}
+DEFINE FUNCTION normSquared TAKING p AS Point GIVING Int.
+    GIVE x OF p TIMES x OF p PLUS y OF p TIMES y OF p.
+END FUNCTION.
 
-pub fn origin() -> Point {
-    Point { x: 0, y: 0 }
-}
+DEFINE FUNCTION origin GIVING Point.
+    GIVE Point WITH x AS 0, y AS 0 END WITH.
+END FUNCTION.
 ```
 
 ### Closures, partial application, and generics
 
 ```frottle
-pub fn map<T, U>(f: fn(T) -> U, xs: List<T>) -> List<U> {
-    match xs {
-        Nil => Nil,
-        Cons(x, rest) => Cons(f(x), map(f, rest)),
-    }
-}
+DEFINE FUNCTION map<T, U> TAKING f AS FUNCTION TAKING T GIVING U AND xs AS List<T> GIVING List<U>.
+    CONSIDER xs
+        WHEN []
+            GIVE [].
+        WHEN Cons(x, rest)
+            GIVE Cons(f(x), map(f, rest)).
+    END CONSIDER.
+END FUNCTION.
 
-fn add(a: Int, b: Int) -> Int { a + b }
+DEFINE FUNCTION add TAKING a AS Int AND b AS Int GIVING Int.
+    GIVE a PLUS b.
+END FUNCTION.
 
 // `map(add(10), ...)` works because multi-argument functions are curried.
 ```
 
-Type parameters are declared explicitly (`fn map<T, U>(...)`), and calls
-instantiate them automatically. Type inference fills in local bindings,
-closures, and expressions. Multi-argument functions are curried:
-`add(10)` has type `Int -> Int` (printed by `frottle eval 'add(10)'`), and
-`fn(A, B) -> C` is the declaration syntax for function values. Prefer
-qualified constructors (`Tree::Leaf`) in large programs; unique short names
-are accepted as a convenience.
+Type parameters are declared explicitly (`DEFINE FUNCTION map<T, U> ...`), and
+calls instantiate them automatically. Type inference fills in local bindings,
+closures, and expressions. Multi-argument functions are curried: `add(10)` has
+type `Int -> Int` (printed by `frottle eval 'add(10)'`), and
+`FUNCTION TAKING A AND B GIVING C` is the declaration syntax for function
+values. Closures are written `WITH x AS Int GIVE x TIMES 2`; zero-argument
+closures use `WITH NOTHING GIVE ...`. Prefer qualified constructors
+(`Tree::Leaf`) in large programs; unique short names are accepted as a
+convenience.
 
 ### Floats and quantized math
 
 ```frottle
-fn dequantize(xs: List<Int>, scale: Float) -> List<Float> {
-    dequantizeU8(xs, scale, 128)
-}
+DEFINE FUNCTION dequantize TAKING xs AS List<Int> AND scale AS Float GIVING List<Float>.
+    GIVE dequantizeU8(xs, scale, 128).
+END FUNCTION.
 
-fn dot(a: List<Int>, b: List<Int>) -> Int {
-    u8DotI8(a, b)
-}
+DEFINE FUNCTION dot TAKING a AS List<Int> AND b AS List<Int> GIVING Int.
+    GIVE u8DotI8(a, b).
+END FUNCTION.
 ```
 
 - `Float` literals and operators: `1.5 + 2.5`, `1e-3`, comparisons.
@@ -173,33 +205,34 @@ fn dot(a: List<Int>, b: List<Int>) -> Int {
 
 Frottle's core is pure by default. Functions that use IO, mutable spaces,
 host queries, global float flags, or other effectful primitives must be
-annotated with `#[unconfined]`; the typechecker rejects effectful calls from
-unannotated functions. A pure function cannot call an `#[unconfined]`
+declared with `DEFINE UNCONFINED FUNCTION`; the typechecker rejects effectful
+calls from pure functions. A pure function cannot call an `UNCONFINED`
 function. This keeps referential transparency of the pure subset explicit and
 auditable:
 
 ```frottle
-#[unconfined]
-fn main() -> Unit {
-    println("effects are explicit")
-}
+DEFINE UNCONFINED FUNCTION main GIVING Unit.
+    PERFORM println("effects are explicit").
+END FUNCTION.
 ```
 
 ### Contracts, attributes, and totality
 
-`requires`/`ensures` are runtime assertions (Eiffel-style), not a static proof
-oracle. Literal `false` clauses are rejected at compile time, literal `true`
-clauses are elided, and `#[contracts(off)]` explicitly disables runtime
-contract evaluation for a function while still typechecking the clauses.
+`REQUIRES THAT`/`ENSURES THAT` are runtime assertions (Eiffel-style), not a
+static proof oracle. Literal `FALSE` clauses are rejected at compile time,
+literal `TRUE` clauses are elided, and `DEFINE NO CONTRACTS FUNCTION ...`
+explicitly disables runtime contract evaluation for a function while still
+typechecking the clauses.
 
 Attributes have real semantics:
 
-- `#[total]` requires a base case (`if`/`match`) and every recursive self-call
-  to decrease an argument (`n - 1` or a variable bound inside a matched
-  constructor/tuple pattern).
-- `#[never_panics]` rejects division/remainder and panic-prone builtins in the
-  function body.
-- `#[unconfined]` permits effects; without it a function must be pure.
+- `DEFINE TOTAL FUNCTION ...` requires a base case (`IF`/`CONSIDER`) and every
+  recursive self-call to decrease an argument (`n MINUS 1` or a variable bound
+  inside a matched constructor/tuple pattern).
+- `DEFINE NEVER PANICS FUNCTION ...` rejects division/remainder and
+  panic-prone builtins in the function body.
+- `DEFINE UNCONFINED FUNCTION ...` permits effects; without it a function must
+  be pure.
 
 ### Diff-based memory management
 
@@ -207,17 +240,21 @@ Frottle values are normally managed as immutable values. On top of that, the
 runtime exposes **spaces** that can be updated normally or differentially:
 
 ```frottle
-struct State {
-    requests: Int,
-    rootHits: Int,
-}
+DEFINE RECORD State WITH
+    requests AS Int,
+    rootHits AS Int
+END RECORD.
 
-let state = spaceNew(State { requests: 0, rootHits: 0 });
-spaceUpdate(state, State { requests: 1, rootHits: 0 }); // diff: only requests changed
-let s = spaceRead(state);
-let patches = spaceDiffDepth(state);   // 1
-let isDiff = spaceIsDiff(state);       // true
-let stats = memoryStats(());           // hybrid manager counters
+DEFINE UNCONFINED FUNCTION main GIVING Unit.
+    LET state BE spaceNew(State WITH requests AS 0, rootHits AS 0 END WITH).
+    // diff: only requests changed
+    PERFORM spaceUpdate(state, State WITH requests AS 1, rootHits AS 0 END WITH).
+    LET s BE spaceRead(state).
+    LET patches BE spaceDiffDepth(state).
+    LET isDiff BE spaceIsDiff(state).
+    LET stats BE memoryStats(()).
+    PERFORM println(show(s)).
+END FUNCTION.
 ```
 
 The hybrid policy chooses a structural diff when it is cheaper than replacing
@@ -241,15 +278,19 @@ diagnostic/maintenance helpers; the semantic API is `spaceNew`/`spaceRead`/
 `Array<T>` values are contiguous and indexed in O(1), unlike cons lists:
 
 ```frottle
-let a = arrayNew([1, 2, 3]);
-let b = arraySet(a, 1, 9);          // immutable update, O(n) copy
-let n = arrayLength(a);             // 3
-let dot = u8DotI8Array(a, arrayNew([4, -5, 6])); // 12
+DEFINE UNCONFINED FUNCTION main GIVING Unit.
+    LET a BE arrayNew([1, 2, 3]).
+    // immutable update, O(n) copy
+    LET b BE arraySet(a, 1, 9).
+    LET n BE arrayLength(a).
+    LET d BE u8DotI8Array(a, arrayNew([4, NEGATIVE 5, 6])).
+    PERFORM println(show(d)).
+END FUNCTION.
 ```
 
 `arrayMap`, `arrayFold`, `arraySlice`, `arrayToList`, `dequantizeU8Array`
-round out the array API. Arrays are immutable values, so they are pure and
-do not require `#[unconfined]`.
+round out the array API. Arrays are immutable values, so they are pure and do
+not require `UNCONFINED`.
 
 ### Memory mapping, sockets, processes, and system access
 
@@ -264,10 +305,13 @@ do not require `#[unconfined]`.
 
 ### Contracts and attributes
 
-Frottle parses Rattle-style attributes (`#[total]`, `#[never_panics]`,
-`#[unconfined]`, `#[derive(...)]`) and contract clauses. Contracts are
-enforced dynamically at run time; there is no external proof oracle or
-`--unproved` mode.
+Frottle writes Rattle-style attributes as natural-language `DEFINE` modifiers
+(`TOTAL`, `NEVER PANICS`, `UNCONFINED`, `NO CONTRACTS`) and contract clauses
+as `REQUIRES THAT` / `ENSURES THAT` sentences. Contracts are enforced
+dynamically at run time; there is no external proof oracle or `--unproved`
+mode. The seed also retains the canonical core syntax (`fn`, `enum`, `struct`,
+`match`) as a compatibility fallback; the natural COBOL-like syntax is the
+language used throughout this repository and all packages.
 
 ## Webserver demo
 
@@ -312,18 +356,18 @@ diff vs normal memory updates, and float math:
 
 ## Imports
 
-Frottle files compose with `import "path.fr";` (relative to the importing
-file):
+Frottle files compose with `IMPORT "path".` (resolved relative to the
+importing file, `FROTTLE_PATH`, `FRACKAGES_DIR/packages`, or sibling package
+directories):
 
 ```frottle
-import "requests";
-import "beautifulsoup4";
+IMPORT "requests".
+IMPORT "beautifulsoup4".
 
-#[unconfined]
-fn main() -> Unit {
-    let body = responseBody(get("https://example.com"));
-    println(pageTitle(body))
-}
+DEFINE UNCONFINED FUNCTION main GIVING Unit.
+    LET body BE responseBody(get("https://example.com")).
+    PERFORM println(pageTitle(body)).
+END FUNCTION.
 ```
 
 ## License

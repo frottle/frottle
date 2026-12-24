@@ -11,84 +11,96 @@
 // updates only the changed fields of the State record, and /stats reports the
 // hybrid memory manager counters.
 
-struct State {
-    requests: Int,
-    rootHits: Int,
-}
+IDENTIFICATION DIVISION.
+PROGRAM-ID. webserver.
 
-#[unconfined]
-fn envPort() -> Int {
-    let raw = envVar("FROTTLE_PORT");
-    if strLength(raw) == 0 { 8080 } else { strToInt(raw) }
-}
+DATA DIVISION.
+WORKING-STORAGE SECTION.
 
-fn findSpace(s: String, i: Int) -> Int {
-    if i >= strLength(s) {
-        i
-    } else if strAt(s, i) == " " {
-        i
-    } else {
-        findSpace(s, i + 1)
-    }
-}
+DEFINE RECORD State WITH
+    requests AS Int,
+    rootHits AS Int
+END RECORD.
 
-fn requestPath(req: String) -> String {
-    let first = findSpace(req, 0);
-    if first >= strLength(req) {
-        "/"
-    } else {
-        let second = findSpace(req, first + 1);
-        strSlice(req, first + 1, second)
-    }
-}
+PROCEDURE DIVISION.
 
-fn httpResponse(status: String, body: String) -> String {
-    "HTTP/1.1 " ++ status
-        ++ "\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: "
-        ++ intToStr(strLength(body))
-        ++ "\r\nConnection: close\r\n\r\n"
-        ++ body
-}
+DEFINE UNCONFINED FUNCTION envPort GIVING Int.
+    LET raw BE envVar("FROTTLE_PORT").
+    IF strLength(raw) IS EQUAL TO 0 THEN
+        GIVE 8080.
+    OTHERWISE
+        GIVE strToInt(raw).
+    END IF.
+END FUNCTION.
 
-#[unconfined]
-fn route(path: String, state: Space<State>) -> (String, String) {
-    if path == "/" {
-        ("200 OK", "Hello from Frottle! Programming in Frottle is called frotting.\n")
-    } else if path == "/stats" {
-        ("200 OK", show(spaceRead(state)) ++ "\n" ++ memoryStats(()) ++ "\n")
-    } else if path == "/health" {
-        ("200 OK", "ok\n")
-    } else {
-        ("404 Not Found", "not found: " ++ path ++ "\n")
-    }
-}
+DEFINE FUNCTION findSpace TAKING s AS String AND i AS Int GIVING Int.
+    IF i IS AT LEAST strLength(s) THEN
+        GIVE i.
+    OTHERWISE
+    IF strAt(s, i) IS EQUAL TO " " THEN
+        GIVE i.
+    OTHERWISE
+        GIVE findSpace(s, i PLUS 1).
+    END IF.
+    END IF.
+END FUNCTION.
 
-#[unconfined]
-fn handleClient(client: Int, state: Space<State>) -> Unit {
-    let req = tcpRead(client, 4096);
-    let path = requestPath(req);
-    let cur = spaceRead(state);
-    let hits = if path == "/" { cur.rootHits + 1 } else { cur.rootHits };
-    spaceUpdate(state, State { requests: cur.requests + 1, rootHits: hits });
-    let (status, body) = route(path, state);
-    tcpWrite(client, httpResponse(status, body));
-    tcpClose(client)
-}
+DEFINE FUNCTION requestPath TAKING req AS String GIVING String.
+    LET first BE findSpace(req, 0).
+    IF first IS AT LEAST strLength(req) THEN
+        GIVE "/".
+    OTHERWISE
+        LET second BE findSpace(req, first PLUS 1).
+        GIVE strSlice(req, first PLUS 1, second).
+    END IF.
+END FUNCTION.
 
-#[unconfined]
-fn serve(listener: Int, state: Space<State>) -> Unit {
-    forever(|| {
-        let client = tcpAccept(listener);
-        handleClient(client, state);
-        ()
-    })
-}
+DEFINE FUNCTION httpResponse TAKING status AS String AND body AS String GIVING String.
+    GIVE "HTTP/1.1 " JOINED WITH status JOINED WITH
+        "\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: " JOINED WITH intToStr(
+        strLength(body)) JOINED WITH "\r\nConnection: close\r\n\r\n" JOINED WITH body.
+END FUNCTION.
 
-#[unconfined]
-fn main() -> Unit {
-    let port = envPort();
-    let state = spaceNew(State { requests: 0, rootHits: 0 });
-    let listener = tcpListen(port);
-    println("Frottle webserver listening on http://127.0.0.1:" ++ intToStr(port));
-    serve(listener, state)
-}
+DEFINE UNCONFINED FUNCTION route TAKING path AS String AND state AS Space<State> GIVING (String,
+    String).
+    IF path IS EQUAL TO "/" THEN
+        GIVE ("200 OK", "Hello from Frottle! Programming in Frottle is called frotting.\n").
+    OTHERWISE
+    IF path IS EQUAL TO "/stats" THEN
+        GIVE ("200 OK", show(spaceRead(state)) JOINED WITH "\n" JOINED WITH memoryStats()
+            JOINED WITH "\n").
+    OTHERWISE
+    IF path IS EQUAL TO "/health" THEN
+        GIVE ("200 OK", "ok\n").
+    OTHERWISE
+        GIVE ("404 Not Found", "not found: " JOINED WITH path JOINED WITH "\n").
+    END IF.
+    END IF.
+    END IF.
+END FUNCTION.
+
+DEFINE UNCONFINED FUNCTION handleClient TAKING client AS Int AND state AS Space<State> GIVING Unit.
+    LET req BE tcpRead(client, 4096).
+    LET path BE requestPath(req).
+    LET cur BE spaceRead(state).
+    LET hits BE IF path IS EQUAL TO "/" THEN DO GIVE rootHits OF cur PLUS 1. END DO OTHERWISE DO
+        GIVE rootHits OF cur. END DO END IF.
+    PERFORM spaceUpdate(state, State WITH requests AS requests OF cur PLUS 1, rootHits AS hits END
+        WITH).
+    LET (status, body) BE route(path, state).
+    PERFORM tcpWrite(client, httpResponse(status, body)).
+    GIVE tcpClose(client).
+END FUNCTION.
+
+DEFINE UNCONFINED FUNCTION serve TAKING listener AS Int AND state AS Space<State> GIVING Unit.
+    GIVE forever(WITH NOTHING DO LET client BE tcpAccept(listener). PERFORM handleClient(client,
+        state). GIVE(). END WITH).
+END FUNCTION.
+
+DEFINE UNCONFINED FUNCTION main GIVING Unit.
+    LET port BE envPort().
+    LET state BE spaceNew(State WITH requests AS 0, rootHits AS 0 END WITH).
+    LET listener BE tcpListen(port).
+    PERFORM println("Frottle webserver listening on http://127.0.0.1:" JOINED WITH intToStr(port)).
+    GIVE serve(listener, state).
+END FUNCTION.

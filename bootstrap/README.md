@@ -11,7 +11,7 @@ source in this repository: the toolchain source is Frottle.
 ## Provenance and trust
 
 - Seed SHA-256:
-  `a79af7aa73599f0622f2afca9f5ba7206ac41d2ae5abac7ee484fba7ff6dc4ef`
+  `db2d5e2bfb8ffedf322c2f550b143342168cd0b7f536eaa023d1450d79c02818`
 - The seed is a prebuilt Linux x86-64 stage-0 executable. Its baseline
   stage-0 source existed in git history at commit `5428e06fd`; later language
   primitives (match guards, arrays, effects, imports, filesystem/HTTP,

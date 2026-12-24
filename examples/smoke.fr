@@ -2,52 +2,64 @@
 //
 // A smoke test for Frottle.
 
-enum Tree<T> {
-    Leaf,
-    Node(Tree<T>, T, Tree<T>),
-}
+IDENTIFICATION DIVISION.
+PROGRAM-ID. smoke.
 
-struct Point {
-    x: Int,
-    y: Int,
-}
+DATA DIVISION.
+WORKING-STORAGE SECTION.
 
-fn add(a: Int, b: Int) -> Int {
-    a + b
-}
+DEFINE TYPE Tree<T> IS ONE OF
+    Leaf
+    OR Node OF Tree<T> AND T AND Tree<T>
+END TYPE.
 
-#[total]
-fn fact(n: Int) -> Int
-    requires { n >= 0 }
-    ensures { result >= 1 }
-{
-    if n <= 1 { 1 } else { n * fact(n - 1) }
-}
+DEFINE RECORD Point WITH
+    x AS Int,
+    y AS Int
+END RECORD.
 
-fn treeSize<T>(t: Tree<T>) -> Int {
-    match t {
-        Leaf => 0,
-        Node(l, _, r) => 1 + treeSize(l) + treeSize(r),
-    }
-}
+PROCEDURE DIVISION.
 
-fn makePoint(x: Int, y: Int) -> Point {
-    Point { x: x, y: y }
-}
+DEFINE FUNCTION add TAKING a AS Int AND b AS Int GIVING Int.
+    GIVE a PLUS b.
+END FUNCTION.
 
-fn distSquared(p: Point) -> Int {
-    p.x * p.x + p.y * p.y
-}
+DEFINE TOTAL FUNCTION fact TAKING n AS Int GIVING Int.
+    REQUIRES THAT n IS AT LEAST 0.
+    ENSURES THAT result IS AT LEAST 1.
+    IF n IS AT MOST 1 THEN
+        GIVE 1.
+    OTHERWISE
+        GIVE n TIMES fact(n MINUS 1).
+    END IF.
+END FUNCTION.
 
-#[unconfined]
-fn main() -> Unit {
-    let p = makePoint(3, 4);
-    let t = Node(Leaf, 42, Leaf);
-    let double = |x: Int| x * 2;
-    println("fact(5) = " ++ intToStr(fact(5)));
-    println("add(2, 3) = " ++ intToStr(add(2, 3)));
-    println("point = " ++ show(p) ++ ", dist^2 = " ++ intToStr(distSquared(p)));
-    println("treeSize = " ++ intToStr(treeSize(t)));
-    println("mapped = " ++ show(map(double, [1, 2, 3])));
-    println("double via partial = " ++ show(map(add(10), [1, 2, 3])));
-}
+DEFINE FUNCTION treeSize<T> TAKING t AS Tree<T> GIVING Int.
+    CONSIDER t
+        WHEN Leaf
+            GIVE 0.
+        WHEN Node(l, ANY, r)
+            GIVE 1 PLUS treeSize(l) PLUS treeSize(r).
+    END CONSIDER.
+END FUNCTION.
+
+DEFINE FUNCTION makePoint TAKING x AS Int AND y AS Int GIVING Point.
+    GIVE Point WITH x AS x, y AS y END WITH.
+END FUNCTION.
+
+DEFINE FUNCTION distSquared TAKING p AS Point GIVING Int.
+    GIVE x OF p TIMES x OF p PLUS y OF p TIMES y OF p.
+END FUNCTION.
+
+DEFINE UNCONFINED FUNCTION main GIVING Unit.
+    LET p BE makePoint(3, 4).
+    LET t BE Node(Leaf, 42, Leaf).
+    LET double BE WITH x AS Int GIVE x TIMES 2.
+    PERFORM println("fact(5) = " JOINED WITH intToStr(fact(5))).
+    PERFORM println("add(2, 3) = " JOINED WITH intToStr(add(2, 3))).
+    PERFORM println("point = " JOINED WITH show(p) JOINED WITH ", dist^2 = " JOINED WITH intToStr(
+        distSquared(p))).
+    PERFORM println("treeSize = " JOINED WITH intToStr(treeSize(t))).
+    PERFORM println("mapped = " JOINED WITH show(map(double, [1, 2, 3]))).
+    PERFORM println("double via partial = " JOINED WITH show(map(add(10), [1, 2, 3]))).
+END FUNCTION.
