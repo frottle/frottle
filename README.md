@@ -92,7 +92,16 @@ pub fn size<T>(t: Tree<T>) -> Int {
 
 Constructors can be written unqualified when their short name is unique
 (`Leaf`, `Node(...)`), or qualified (`Tree::Leaf`). Matches are checked for
-exhaustiveness and redundant/unreachable arms.
+exhaustiveness and redundant/unreachable arms. Match arms support guards:
+
+```frottle
+match n {
+    x if x < 0 => "negative",
+    0 => "zero",
+    x if x % 2 == 0 => "even",
+    _ => "odd",
+}
+```
 
 ### Structs and records
 
