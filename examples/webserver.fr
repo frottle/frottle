@@ -16,6 +16,7 @@ struct State {
     rootHits: Int,
 }
 
+#[unconfined]
 fn envPort() -> Int {
     let raw = envVar("FROTTLE_PORT");
     if strLength(raw) == 0 { 8080 } else { strToInt(raw) }
@@ -49,6 +50,7 @@ fn httpResponse(status: String, body: String) -> String {
         ++ body
 }
 
+#[unconfined]
 fn route(path: String, state: Space<State>) -> (String, String) {
     if path == "/" {
         ("200 OK", "Hello from Frottle! Programming in Frottle is called frotting.\n")
@@ -61,6 +63,7 @@ fn route(path: String, state: Space<State>) -> (String, String) {
     }
 }
 
+#[unconfined]
 fn handleClient(client: Int, state: Space<State>) -> Unit {
     let req = tcpRead(client, 4096);
     let path = requestPath(req);
@@ -72,6 +75,7 @@ fn handleClient(client: Int, state: Space<State>) -> Unit {
     tcpClose(client)
 }
 
+#[unconfined]
 fn serve(listener: Int, state: Space<State>) -> Unit {
     forever(|| {
         let client = tcpAccept(listener);
@@ -80,6 +84,7 @@ fn serve(listener: Int, state: Space<State>) -> Unit {
     })
 }
 
+#[unconfined]
 fn main() {
     let port = envPort();
     let state = spaceNew(State { requests: 0, rootHits: 0 });

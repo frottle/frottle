@@ -186,6 +186,7 @@ enum Value {
     VStr(String),
     VUnit,
     VTuple(List<Value>),
+    VArray(Array<Value>),
     VData(String, List<Value>),
     VRecord(String, List<(String, Value)>),
     VSpace(Space<Value>),
@@ -223,6 +224,7 @@ fn listGet<T>(xs: List<T>, i: Int) -> Option<T> {
     }
 }
 
+#[unconfined]
 fn reverseList<T>(xs: List<T>) -> List<T> {
     let input = spaceNew(xs);
     let out: Space<List<T>> = spaceNew(Nil);
@@ -272,14 +274,17 @@ fn startsWithTwo(cs: List<String>, a: String, b: String) -> Bool {
     }
 }
 
+#[unconfined]
 fn pop2(chars: Space<List<String>>) -> Unit {
     spaceUpdateNormal(chars, listTail(listTail(spaceRead(chars))))
 }
 
+#[unconfined]
 fn pushToken(tokens: Space<List<Token>>, kind: TokKind, line: Int) -> Unit {
     spaceUpdateNormal(tokens, Cons(Token { kind: kind, line: line }, spaceRead(tokens)))
 }
 
+#[unconfined]
 fn skipLineComment(chars: Space<List<String>>) -> Unit {
     whileLoop(
         || match spaceRead(chars) {
@@ -293,6 +298,7 @@ fn skipLineComment(chars: Space<List<String>>) -> Unit {
     )
 }
 
+#[unconfined]
 fn skipBlockComment(chars: Space<List<String>>) -> Unit {
     pop2(chars);
     let depth = spaceNew(1);
@@ -318,6 +324,7 @@ fn skipBlockComment(chars: Space<List<String>>) -> Unit {
     )
 }
 
+#[unconfined]
 fn skipTrivia(chars: Space<List<String>>, line: Space<Int>) -> Unit {
     whileLoop(
         || {
@@ -358,6 +365,7 @@ fn skipTrivia(chars: Space<List<String>>, line: Space<Int>) -> Unit {
     )
 }
 
+#[unconfined]
 fn lexNumber(chars: Space<List<String>>, line: Space<Int>, tokens: Space<List<Token>>) -> Unit {
     let text = spaceNew("");
     let isFloat = spaceNew(false);
@@ -468,6 +476,7 @@ fn lexNumber(chars: Space<List<String>>, line: Space<Int>, tokens: Space<List<To
     }
 }
 
+#[unconfined]
 fn lexIdent(chars: Space<List<String>>, line: Space<Int>, tokens: Space<List<Token>>) -> Unit {
     let text = spaceNew("");
     whileLoop(
@@ -486,6 +495,7 @@ fn lexIdent(chars: Space<List<String>>, line: Space<Int>, tokens: Space<List<Tok
     pushToken(tokens, TIdent(spaceRead(text)), spaceRead(line))
 }
 
+#[unconfined]
 fn lexString(chars: Space<List<String>>, line: Space<Int>, tokens: Space<List<Token>>) -> Unit {
     spaceUpdateNormal(chars, listTail(spaceRead(chars)));
     let out = spaceNew("");
@@ -529,6 +539,7 @@ fn lexString(chars: Space<List<String>>, line: Space<Int>, tokens: Space<List<To
     pushToken(tokens, TStr(spaceRead(out)), spaceRead(line))
 }
 
+#[unconfined]
 fn lexPunct(chars: Space<List<String>>, line: Space<Int>, tokens: Space<List<Token>>) -> Unit {
     let cs = spaceRead(chars);
     match cs {
@@ -594,6 +605,7 @@ fn lexPunct(chars: Space<List<String>>, line: Space<Int>, tokens: Space<List<Tok
     }
 }
 
+#[unconfined]
 fn lexAll(src: String) -> List<Token> {
     let chars = spaceNew(strChars(src));
     let line = spaceNew(1);
@@ -631,10 +643,12 @@ struct Parser {
     tokens: Space<List<Token>>,
 }
 
+#[unconfined]
 fn parserNew(tokens: List<Token>) -> Parser {
     Parser { tokens: spaceNew(tokens) }
 }
 
+#[unconfined]
 fn peekTok(p: Parser) -> Token {
     match spaceRead(p.tokens) {
         Nil => Token { kind: TEof, line: 0 },
@@ -642,6 +656,7 @@ fn peekTok(p: Parser) -> Token {
     }
 }
 
+#[unconfined]
 fn peekSecondTok(p: Parser) -> Token {
     match spaceRead(p.tokens) {
         Nil => Token { kind: TEof, line: 0 },
@@ -652,6 +667,7 @@ fn peekSecondTok(p: Parser) -> Token {
     }
 }
 
+#[unconfined]
 fn bumpTok(p: Parser) -> Token {
     match spaceRead(p.tokens) {
         Nil => Token { kind: TEof, line: 0 },
@@ -703,10 +719,12 @@ fn kindTag(k: TokKind) -> String {
     }
 }
 
+#[unconfined]
 fn atTag(p: Parser, tag: String) -> Bool {
     kindTag(peekTok(p).kind) == tag
 }
 
+#[unconfined]
 fn eatTag(p: Parser, tag: String) -> Bool {
     if atTag(p, tag) {
         bumpTok(p);
@@ -716,10 +734,12 @@ fn eatTag(p: Parser, tag: String) -> Bool {
     }
 }
 
+#[unconfined]
 fn parseError<T>(p: Parser, msg: String) -> T {
     error("parse error at line " ++ intToStr(peekTok(p).line) ++ ": " ++ msg)
 }
 
+#[unconfined]
 fn expectTag(p: Parser, tag: String) -> Unit {
     if atTag(p, tag) {
         bumpTok(p);
@@ -729,6 +749,7 @@ fn expectTag(p: Parser, tag: String) -> Unit {
     }
 }
 
+#[unconfined]
 fn atIdent(p: Parser, name: String) -> Bool {
     match peekTok(p).kind {
         TIdent(s) => s == name,
@@ -736,6 +757,7 @@ fn atIdent(p: Parser, name: String) -> Bool {
     }
 }
 
+#[unconfined]
 fn eatIdent(p: Parser, name: String) -> Bool {
     if atIdent(p, name) {
         bumpTok(p);
@@ -745,6 +767,7 @@ fn eatIdent(p: Parser, name: String) -> Bool {
     }
 }
 
+#[unconfined]
 fn expectIdentWord(p: Parser, name: String) -> Unit {
     if atIdent(p, name) {
         bumpTok(p);
@@ -779,6 +802,7 @@ fn isLowerName(s: String) -> Bool {
     }
 }
 
+#[unconfined]
 fn expectName(p: Parser) -> String {
     match peekTok(p).kind {
         TIdent(s) => {
@@ -793,6 +817,7 @@ fn expectName(p: Parser) -> String {
     }
 }
 
+#[unconfined]
 fn expectUpperName(p: Parser) -> String {
     match peekTok(p).kind {
         TIdent(s) => {
@@ -807,6 +832,7 @@ fn expectUpperName(p: Parser) -> String {
     }
 }
 
+#[unconfined]
 fn parseType(p: Parser) -> TypeExpr {
     let t = parseAtomType(p);
     if atTag(p, "->") {
@@ -818,6 +844,7 @@ fn parseType(p: Parser) -> TypeExpr {
     }
 }
 
+#[unconfined]
 fn parseTypeList(p: Parser, close: String) -> List<TypeExpr> {
     if atTag(p, close) {
         Nil
@@ -827,6 +854,7 @@ fn parseTypeList(p: Parser, close: String) -> List<TypeExpr> {
     }
 }
 
+#[unconfined]
 fn parseTypeListRest(p: Parser, close: String, first: TypeExpr) -> List<TypeExpr> {
     if atTag(p, ",") {
         bumpTok(p);
@@ -841,6 +869,7 @@ fn parseTypeListRest(p: Parser, close: String, first: TypeExpr) -> List<TypeExpr
     }
 }
 
+#[unconfined]
 fn parseTypeArgs(p: Parser) -> List<TypeExpr> {
     if atTag(p, ">") {
         Nil
@@ -850,6 +879,7 @@ fn parseTypeArgs(p: Parser) -> List<TypeExpr> {
     }
 }
 
+#[unconfined]
 fn parseTypeArgsRest(p: Parser, first: TypeExpr) -> List<TypeExpr> {
     if atTag(p, ",") {
         bumpTok(p);
@@ -864,6 +894,7 @@ fn parseTypeArgsRest(p: Parser, first: TypeExpr) -> List<TypeExpr> {
     }
 }
 
+#[unconfined]
 fn parseAtomType(p: Parser) -> TypeExpr {
     match peekTok(p).kind {
         TIdent(name) => {
@@ -919,6 +950,7 @@ fn parseAtomType(p: Parser) -> TypeExpr {
     }
 }
 
+#[unconfined]
 fn parseGenerics(p: Parser) -> List<String> {
     if atTag(p, "<") {
         bumpTok(p);
@@ -934,6 +966,7 @@ fn parseGenerics(p: Parser) -> List<String> {
     }
 }
 
+#[unconfined]
 fn parseGenericName(p: Parser) -> String {
     match peekTok(p).kind {
         TIdent(s) => {
@@ -944,6 +977,7 @@ fn parseGenericName(p: Parser) -> String {
     }
 }
 
+#[unconfined]
 fn parseGenericsRest(p: Parser, first: String) -> List<String> {
     if atTag(p, ",") {
         bumpTok(p);
@@ -960,6 +994,7 @@ fn parseGenericsRest(p: Parser, first: String) -> List<String> {
     }
 }
 
+#[unconfined]
 fn skipAttributes(p: Parser) -> Unit {
     whileLoop(
         || atTag(p, "#"),
@@ -990,6 +1025,7 @@ fn skipAttributes(p: Parser) -> Unit {
     )
 }
 
+#[unconfined]
 fn parsePath(p: Parser) -> String {
     match peekTok(p).kind {
         TIdent(name) => {
@@ -1009,6 +1045,7 @@ fn parsePath(p: Parser) -> String {
     }
 }
 
+#[unconfined]
 fn parsePatternList(p: Parser, close: String) -> List<Pattern> {
     if atTag(p, close) {
         Nil
@@ -1018,6 +1055,7 @@ fn parsePatternList(p: Parser, close: String) -> List<Pattern> {
     }
 }
 
+#[unconfined]
 fn parsePatternListRest(p: Parser, close: String, first: Pattern) -> List<Pattern> {
     if atTag(p, ",") {
         bumpTok(p);
@@ -1032,6 +1070,7 @@ fn parsePatternListRest(p: Parser, close: String, first: Pattern) -> List<Patter
     }
 }
 
+#[unconfined]
 fn parsePattern(p: Parser) -> Pattern {
     match peekTok(p).kind {
         TInt(n) => {
@@ -1125,6 +1164,7 @@ fn parsePattern(p: Parser) -> Pattern {
     }
 }
 
+#[unconfined]
 fn parseExprList(p: Parser, close: String) -> List<Expr> {
     if atTag(p, close) {
         Nil
@@ -1134,6 +1174,7 @@ fn parseExprList(p: Parser, close: String) -> List<Expr> {
     }
 }
 
+#[unconfined]
 fn parseExprListRest(p: Parser, close: String, first: Expr) -> List<Expr> {
     if atTag(p, ",") {
         bumpTok(p);
@@ -1148,6 +1189,7 @@ fn parseExprListRest(p: Parser, close: String, first: Expr) -> List<Expr> {
     }
 }
 
+#[unconfined]
 fn peekBinOp(p: Parser) -> Option<(BinOp, Int)> {
     match peekTok(p).kind {
         TOrOr => Some((BOr, 1)),
@@ -1168,10 +1210,12 @@ fn peekBinOp(p: Parser) -> Option<(BinOp, Int)> {
     }
 }
 
+#[unconfined]
 fn parseExpr(p: Parser) -> Expr {
     parseBin(p, 1)
 }
 
+#[unconfined]
 fn parseBin(p: Parser, minPrec: Int) -> Expr {
     let left = spaceNew(parseUnary(p));
     let keepGoing = spaceNew(true);
@@ -1195,6 +1239,7 @@ fn parseBin(p: Parser, minPrec: Int) -> Expr {
     spaceRead(left)
 }
 
+#[unconfined]
 fn parseUnary(p: Parser) -> Expr {
     if atTag(p, "-") {
         bumpTok(p);
@@ -1207,6 +1252,7 @@ fn parseUnary(p: Parser) -> Expr {
     }
 }
 
+#[unconfined]
 fn parsePostfix(p: Parser) -> Expr {
     let expr = spaceNew(parsePrimary(p));
     let keepGoing = spaceNew(true);
@@ -1240,6 +1286,7 @@ fn parsePostfix(p: Parser) -> Expr {
     spaceRead(expr)
 }
 
+#[unconfined]
 fn parseLambda(p: Parser) -> Expr {
     expectTag(p, "|");
     let params = spaceNew(Nil);
@@ -1274,6 +1321,7 @@ fn parseLambda(p: Parser) -> Expr {
     foldr(|param: Pattern, acc: Expr| ELambda(param, acc), body, ps)
 }
 
+#[unconfined]
 fn parseIf(p: Parser) -> Expr {
     expectIdentWord(p, "if");
     let cond = parseExpr(p);
@@ -1287,6 +1335,7 @@ fn parseIf(p: Parser) -> Expr {
     EIf(cond, thenBranch, elseBranch)
 }
 
+#[unconfined]
 fn parseMatch(p: Parser) -> Expr {
     expectIdentWord(p, "match");
     let scrut = parseExpr(p);
@@ -1317,6 +1366,7 @@ fn parseMatch(p: Parser) -> Expr {
     EMatch(scrut, as)
 }
 
+#[unconfined]
 fn parseBlockExpr(p: Parser) -> Expr {
     expectTag(p, "{");
     let stmts = spaceNew(Nil);
@@ -1363,6 +1413,7 @@ fn parseBlockExpr(p: Parser) -> Expr {
     EBlock(reverse(spaceRead(stmts)), spaceRead(tail))
 }
 
+#[unconfined]
 fn looksLikeRecordLiteral(p: Parser) -> Bool {
     let second = peekSecondTok(p);
     match second.kind {
@@ -1372,6 +1423,7 @@ fn looksLikeRecordLiteral(p: Parser) -> Bool {
     }
 }
 
+#[unconfined]
 fn parseRecordFields(p: Parser) -> List<(String, Expr)> {
     expectTag(p, "{");
     let fields = spaceNew(Nil);
@@ -1398,6 +1450,7 @@ fn parseRecordFields(p: Parser) -> List<(String, Expr)> {
     reverse(spaceRead(fields))
 }
 
+#[unconfined]
 fn parsePrimary(p: Parser) -> Expr {
     match peekTok(p).kind {
         TInt(n) => {
@@ -1483,6 +1536,7 @@ fn parsePrimary(p: Parser) -> Expr {
     }
 }
 
+#[unconfined]
 fn parseDecl(p: Parser) -> Decl {
     if atIdent(p, "fn") {
         DFn(parseFn(p))
@@ -1497,6 +1551,7 @@ fn parseDecl(p: Parser) -> Decl {
     }
 }
 
+#[unconfined]
 fn parseEnum(p: Parser) -> EnumDecl {
     expectIdentWord(p, "enum");
     let name = expectUpperName(p);
@@ -1537,6 +1592,7 @@ fn parseEnum(p: Parser) -> EnumDecl {
     EnumDecl { name: name, params: params, variants: vs }
 }
 
+#[unconfined]
 fn parseStruct(p: Parser) -> StructDecl {
     expectIdentWord(p, "struct");
     let name = expectUpperName(p);
@@ -1562,6 +1618,7 @@ fn parseStruct(p: Parser) -> StructDecl {
     StructDecl { name: name, params: params, fields: reverse(spaceRead(fields)) }
 }
 
+#[unconfined]
 fn parseFn(p: Parser) -> FnDecl {
     expectIdentWord(p, "fn");
     let name = expectName(p);
@@ -1621,6 +1678,7 @@ fn parseFn(p: Parser) -> FnDecl {
     }
 }
 
+#[unconfined]
 fn parseConst(p: Parser) -> ConstDecl {
     expectIdentWord(p, "const");
     let name = expectName(p);
@@ -1632,6 +1690,7 @@ fn parseConst(p: Parser) -> ConstDecl {
     ConstDecl { name: name, ty: ty, value: value }
 }
 
+#[unconfined]
 fn parseProgram(source: String) -> Program {
     let toks = lexAll(source);
     let p = parserNew(toks);
@@ -1657,10 +1716,12 @@ fn lookupList(name: String, env: List<(String, Value)>) -> Option<Value> {
     }
 }
 
+#[unconfined]
 fn globalLookup(ctx: Ctx, name: String) -> Option<Value> {
     lookupList(name, spaceRead(ctx.globals))
 }
 
+#[unconfined]
 fn globalDefine(ctx: Ctx, name: String, value: Value) -> Unit {
     spaceUpdateNormal(ctx.globals, Cons((name, value), spaceRead(ctx.globals)))
 }
@@ -1687,6 +1748,7 @@ fn findCtorCanonical(ctors: List<(String, String)>, short: String) -> Option<Str
     }
 }
 
+#[unconfined]
 fn canonicalCtor(ctx: Ctx, name: String) -> String {
     match findCtorCanonical(spaceRead(ctx.ctors), name) {
         Some(c) => c,
@@ -1748,6 +1810,25 @@ fn asMapped(v: Value) -> Mapped {
         VMapped(m) => m,
         _ => error("expected Mapped"),
     }
+}
+
+fn asArray(v: Value) -> Array<Value> {
+    match v {
+        VArray(a) => a,
+        _ => error("expected Array"),
+    }
+}
+
+fn arrayToIntList(v: Value) -> List<Int> {
+    map(|x: Value| asInt(x), arrayToList(asArray(v)))
+}
+
+fn valuesToTargetList(xs: List<Value>) -> Value {
+    foldr(
+        |x: Value, acc: Value| VData("List::Cons", [x, acc]),
+        VData("List::Nil", Nil),
+        xs
+    )
 }
 
 fn listToValues(v: Value) -> List<Value> {
@@ -1812,6 +1893,7 @@ fn escapeChars(cs: List<String>, acc: String) -> String {
     }
 }
 
+#[unconfined]
 fn shortCtorName(s: String) -> String {
     let n = strLength(s);
     let i = spaceNew(0);
@@ -1830,6 +1912,7 @@ fn shortCtorName(s: String) -> String {
     strSlice(s, spaceRead(last), n)
 }
 
+#[unconfined]
 fn joinValues(vs: List<Value>, quote: Bool, sep: String) -> String {
     match vs {
         Nil => "",
@@ -1840,6 +1923,7 @@ fn joinValues(vs: List<Value>, quote: Bool, sep: String) -> String {
     }
 }
 
+#[unconfined]
 fn joinFields(fields: List<(String, Value)>) -> String {
     match fields {
         Nil => "",
@@ -1850,6 +1934,7 @@ fn joinFields(fields: List<(String, Value)>) -> String {
     }
 }
 
+#[unconfined]
 fn showListTail(head: Value, tail: Value) -> String {
     match tail {
         VData(n, fs) => {
@@ -1871,6 +1956,7 @@ fn showListTail(head: Value, tail: Value) -> String {
     }
 }
 
+#[unconfined]
 fn showData(name: String, fields: List<Value>) -> String {
     if name == "List::Nil" && length(fields) == 0 {
         "[]"
@@ -1889,6 +1975,7 @@ fn showData(name: String, fields: List<Value>) -> String {
     }
 }
 
+#[unconfined]
 fn showValue(v: Value, quote: Bool) -> String {
     match v {
         VInt(n) => intToStr(n),
@@ -1897,6 +1984,7 @@ fn showValue(v: Value, quote: Bool) -> String {
         VStr(s) => if quote { "\"" ++ escapeChars(strChars(s), "") ++ "\"" } else { s },
         VUnit => "()",
         VTuple(vs) => "(" ++ joinValues(vs, true, ", ") ++ ")",
+        VArray(xs) => "Array[" ++ joinValues(arrayToList(xs), true, ", ") ++ "]",
         VData(name, fields) => showData(name, fields),
         VRecord(name, fields) => if length(fields) == 0 {
             name ++ " {}"
@@ -1941,6 +2029,7 @@ fn valueEqual(a: Value, b: Value) -> Bool {
         VStr(x) => match b { VStr(y) => x == y, _ => false },
         VUnit => match b { VUnit => true, _ => false },
         VTuple(xs) => match b { VTuple(ys) => valueEqualList(xs, ys), _ => false },
+        VArray(xs) => match b { VArray(ys) => valueEqualList(arrayToList(xs), arrayToList(ys)), _ => false },
         VData(n1, f1) => match b { VData(n2, f2) => n1 == n2 && valueEqualList(f1, f2), _ => false },
         VRecord(n1, f1) => match b { VRecord(n2, f2) => n1 == n2 && valueEqualFields(f1, f2), _ => false },
         _ => false,
@@ -1949,6 +2038,7 @@ fn valueEqual(a: Value, b: Value) -> Bool {
 
 // --- Declaration installation ----------------------------------------------
 
+#[unconfined]
 fn installEnumVariants(ctx: Ctx, enumName: String, vs: List<VariantDecl>) -> Unit {
     match vs {
         Nil => (),
@@ -1969,15 +2059,18 @@ fn installEnumVariants(ctx: Ctx, enumName: String, vs: List<VariantDecl>) -> Uni
     }
 }
 
+#[unconfined]
 fn installEnum(ctx: Ctx, e: EnumDecl) -> Unit {
     installEnumVariants(ctx, e.name, e.variants)
 }
 
+#[unconfined]
 fn installStruct(ctx: Ctx, s: StructDecl) -> Unit {
     let names = map(|f: FieldDecl| f.name, s.fields);
     spaceUpdateNormal(ctx.structs, Cons((s.name, names), spaceRead(ctx.structs)))
 }
 
+#[unconfined]
 fn installTypes(ctx: Ctx, decls: List<Decl>) -> Unit {
     match decls {
         Nil => (),
@@ -1992,6 +2085,7 @@ fn installTypes(ctx: Ctx, decls: List<Decl>) -> Unit {
     }
 }
 
+#[unconfined]
 fn installFns(ctx: Ctx, decls: List<Decl>) -> Unit {
     match decls {
         Nil => (),
@@ -2005,6 +2099,7 @@ fn installFns(ctx: Ctx, decls: List<Decl>) -> Unit {
     }
 }
 
+#[unconfined]
 fn installConsts(ctx: Ctx, decls: List<Decl>) -> Unit {
     match decls {
         Nil => (),
@@ -2021,6 +2116,7 @@ fn installConsts(ctx: Ctx, decls: List<Decl>) -> Unit {
     }
 }
 
+#[unconfined]
 fn installDecls(ctx: Ctx, decls: List<Decl>) -> Unit {
     installTypes(ctx, decls);
     installFns(ctx, decls);
@@ -2029,6 +2125,7 @@ fn installDecls(ctx: Ctx, decls: List<Decl>) -> Unit {
 
 // --- Evaluator -------------------------------------------------------------
 
+#[unconfined]
 fn matchPatternList(
     ctx: Ctx,
     ps: List<Pattern>,
@@ -2049,6 +2146,7 @@ fn matchPatternList(
     }
 }
 
+#[unconfined]
 fn matchPattern(ctx: Ctx, pat: Pattern, v: Value) -> Option<List<(String, Value)>> {
     match pat {
         PWild => Some(Nil),
@@ -2091,6 +2189,7 @@ fn matchPattern(ctx: Ctx, pat: Pattern, v: Value) -> Option<List<(String, Value)
     }
 }
 
+#[unconfined]
 fn bindParams(ctx: Ctx, params: List<Param>, args: List<Value>) -> List<(String, Value)> {
     match params {
         Nil => Nil,
@@ -2104,6 +2203,7 @@ fn bindParams(ctx: Ctx, params: List<Param>, args: List<Value>) -> List<(String,
     }
 }
 
+#[unconfined]
 fn checkRequires(ctx: Ctx, reqs: List<Expr>, env: List<(String, Value)>) -> Unit {
     match reqs {
         Nil => (),
@@ -2115,6 +2215,7 @@ fn checkRequires(ctx: Ctx, reqs: List<Expr>, env: List<(String, Value)>) -> Unit
     }
 }
 
+#[unconfined]
 fn checkEnsures(
     ctx: Ctx,
     enss: List<Expr>,
@@ -2134,6 +2235,7 @@ fn checkEnsures(
     }
 }
 
+#[unconfined]
 fn applyFn(ctx: Ctx, f: FnDecl, collected: List<Value>, arg: Value) -> Value {
     if length(f.params) == 0 {
         checkRequires(ctx, f.reqs, Nil);
@@ -2154,6 +2256,7 @@ fn applyFn(ctx: Ctx, f: FnDecl, collected: List<Value>, arg: Value) -> Value {
     }
 }
 
+#[unconfined]
 fn evalLetRec(
     ctx: Ctx,
     pat: Pattern,
@@ -2172,6 +2275,7 @@ fn evalLetRec(
     }
 }
 
+#[unconfined]
 fn evalStmt(ctx: Ctx, stmt: Stmt, env: List<(String, Value)>) -> List<(String, Value)> {
     match stmt {
         SExpr(e) => {
@@ -2192,6 +2296,7 @@ fn evalStmt(ctx: Ctx, stmt: Stmt, env: List<(String, Value)>) -> List<(String, V
     }
 }
 
+#[unconfined]
 fn evalBlock(
     ctx: Ctx,
     stmts: List<Stmt>,
@@ -2210,6 +2315,7 @@ fn evalBlock(
     }
 }
 
+#[unconfined]
 fn evalIf(
     ctx: Ctx,
     cond: Expr,
@@ -2224,6 +2330,7 @@ fn evalIf(
     }
 }
 
+#[unconfined]
 fn tryArms(
     ctx: Ctx,
     arms: List<MatchArm>,
@@ -2239,6 +2346,7 @@ fn tryArms(
     }
 }
 
+#[unconfined]
 fn evalMatch(
     ctx: Ctx,
     scrut: Expr,
@@ -2249,6 +2357,7 @@ fn evalMatch(
     tryArms(ctx, arms, v, env)
 }
 
+#[unconfined]
 fn evalNot(ctx: Ctx, inner: Expr, env: List<(String, Value)>) -> Value {
     match evalExpr(ctx, inner, env) {
         VBool(b) => VBool(!b),
@@ -2256,6 +2365,7 @@ fn evalNot(ctx: Ctx, inner: Expr, env: List<(String, Value)>) -> Value {
     }
 }
 
+#[unconfined]
 fn evalNeg(ctx: Ctx, inner: Expr, env: List<(String, Value)>) -> Value {
     match evalExpr(ctx, inner, env) {
         VInt(n) => VInt(-n),
@@ -2348,6 +2458,7 @@ fn evalBinValues(op: BinOp, lv: Value, rv: Value) -> Value {
     }
 }
 
+#[unconfined]
 fn evalBin(
     ctx: Ctx,
     op: BinOp,
@@ -2380,6 +2491,7 @@ fn evalBin(
     }
 }
 
+#[unconfined]
 fn evalVar(ctx: Ctx, name: String, env: List<(String, Value)>) -> Value {
     let found = match lookupList(name, env) {
         Some(v) => Some(v),
@@ -2397,6 +2509,7 @@ fn evalVar(ctx: Ctx, name: String, env: List<(String, Value)>) -> Value {
     }
 }
 
+#[unconfined]
 fn evalCall(
     ctx: Ctx,
     callee: Expr,
@@ -2407,6 +2520,7 @@ fn evalCall(
     applyArgs(ctx, f, args, env)
 }
 
+#[unconfined]
 fn applyArgs(
     ctx: Ctx,
     f: Space<Value>,
@@ -2424,6 +2538,7 @@ fn applyArgs(
     }
 }
 
+#[unconfined]
 fn evalRecord(
     ctx: Ctx,
     name: String,
@@ -2448,6 +2563,7 @@ fn evalRecord(
     VRecord(name, ordered)
 }
 
+#[unconfined]
 fn evalField(
     ctx: Ctx,
     inner: Expr,
@@ -2473,6 +2589,7 @@ fn evalField(
     }
 }
 
+#[unconfined]
 fn evalExpr(ctx: Ctx, expr: Expr, env: List<(String, Value)>) -> Value {
     match expr {
         EInt(n) => VInt(n),
@@ -2496,6 +2613,7 @@ fn evalExpr(ctx: Ctx, expr: Expr, env: List<(String, Value)>) -> Value {
     }
 }
 
+#[unconfined]
 fn applyValue(ctx: Ctx, func: Value, arg: Value) -> Value {
     match func {
         VClosure(pat, body, env) => match matchPattern(ctx, pat, arg) {
@@ -2534,7 +2652,8 @@ fn knownBuiltinArity(name: String) -> Option<Int> {
             "toBF16", "fromBF16", "toFP8", "fromFP8", "mapFile", "mappedLength",
             "mlockMapped", "munlockMapped", "readFileDirect", "pinCpu",
             "setFlushToZero", "setDenormalsAreZero", "floatControlState",
-            "argCount", "argAt", "splitLines", "strIsAscii"
+            "argCount", "argAt", "splitLines", "strIsAscii", "spaceTryRead",
+            "arrayNew", "arrayLength", "arrayToList"
         ]
     ) {
         Some(1)
@@ -2545,11 +2664,13 @@ fn knownBuiltinArity(name: String) -> Option<Int> {
             "spaceUpdateNormal", "spaceUpdateDiff", "tcpListenOn", "tcpConnect",
             "tcpRead", "tcpWrite", "tcpSetZeroCopy", "runCommand", "whileLoop",
             "dequantizeI8", "u8DotI8", "mappedByteAt", "madviseMapped",
-            "numaBindMapped", "strContains", "strStartsWith"
+            "numaBindMapped", "strContains", "strStartsWith", "arrayGet",
+            "arrayMap", "u8DotI8Array"
         ]
     ) {
         Some(2)
-    } else if elem(name, ["strSlice", "dequantizeU8", "mappedSlice"]) {
+    } else if elem(name, ["strSlice", "dequantizeU8", "mappedSlice", "arraySet",
+        "arraySlice", "arrayFold", "dequantizeU8Array"]) {
         Some(3)
     } else {
         None
@@ -2563,6 +2684,7 @@ fn builtinArity(name: String) -> Int {
     }
 }
 
+#[unconfined]
 fn applyBuiltin(ctx: Ctx, name: String, collected: List<Value>, arg: Value) -> Value {
     let args = append(collected, [arg]);
     let arity = builtinArity(name);
@@ -2575,6 +2697,7 @@ fn applyBuiltin(ctx: Ctx, name: String, collected: List<Value>, arg: Value) -> V
     }
 }
 
+#[unconfined]
 fn callBuiltin(ctx: Ctx, name: String, args: List<Value>) -> Value {
     if name == "print" {
         print(showValue(argOf(args, 0), false));
@@ -2692,6 +2815,63 @@ fn callBuiltin(ctx: Ctx, name: String, args: List<Value>) -> Value {
         VSpace(spaceNew(argOf(args, 0)))
     } else if name == "spaceRead" {
         spaceRead(asSpace(argOf(args, 0)))
+    } else if name == "spaceTryRead" {
+        match spaceTryRead(asSpace(argOf(args, 0))) {
+            Some(v) => VData("Option::Some", [v]),
+            None => VData("Option::None", Nil),
+        }
+    } else if name == "arrayNew" {
+        VArray(arrayNew(listToValues(argOf(args, 0))))
+    } else if name == "arrayGet" {
+        arrayGet(asArray(argOf(args, 0)), asInt(argOf(args, 1)))
+    } else if name == "arraySet" {
+        VArray(arraySet(
+            asArray(argOf(args, 0)),
+            asInt(argOf(args, 1)),
+            argOf(args, 2)
+        ))
+    } else if name == "arrayLength" {
+        VInt(arrayLength(asArray(argOf(args, 0))))
+    } else if name == "arraySlice" {
+        VArray(arraySlice(
+            asArray(argOf(args, 0)),
+            asInt(argOf(args, 1)),
+            asInt(argOf(args, 2))
+        ))
+    } else if name == "arrayToList" {
+        valuesToTargetList(arrayToList(asArray(argOf(args, 0))))
+    } else if name == "arrayMap" {
+        let f = argOf(args, 0);
+        let mapped = map(
+            |x: Value| applyValue(ctx, f, x),
+            arrayToList(asArray(argOf(args, 1)))
+        );
+        VArray(arrayNew(mapped))
+    } else if name == "arrayFold" {
+        let f = argOf(args, 0);
+        let acc = spaceNew(argOf(args, 1));
+        let items = spaceNew(arrayToList(asArray(argOf(args, 2))));
+        whileLoop(
+            || match spaceRead(items) { Nil => false, _ => true },
+            || match spaceRead(items) {
+                Nil => (),
+                Cons(x, rest) => {
+                    let step = applyValue(ctx, f, spaceRead(acc));
+                    spaceUpdate(acc, applyValue(ctx, step, x));
+                    spaceUpdate(items, rest)
+                },
+            }
+        );
+        spaceRead(acc)
+    } else if name == "u8DotI8Array" {
+        VInt(u8DotI8(
+            arrayToIntList(argOf(args, 0)),
+            arrayToIntList(argOf(args, 1))
+        ))
+    } else if name == "dequantizeU8Array" {
+        let xs = listToInts(valuesToTargetList(arrayToList(asArray(argOf(args, 0)))));
+        let out = dequantizeU8(xs, asFloat(argOf(args, 1)), asInt(argOf(args, 2)));
+        VArray(arrayNew(map(|f: Float| VFloat(f), out)))
     } else if name == "spaceUpdate" {
         spaceUpdate(asSpace(argOf(args, 0)), argOf(args, 1));
         VUnit
@@ -2803,6 +2983,7 @@ fn callBuiltin(ctx: Ctx, name: String, args: List<Value>) -> Value {
 
 // --- Entry point -----------------------------------------------------------
 
+#[unconfined]
 fn runProgram(path: String) -> Unit {
     let ctx = Ctx {
         globals: spaceNew(Nil),
@@ -2824,6 +3005,7 @@ fn runProgram(path: String) -> Unit {
     }
 }
 
+#[unconfined]
 fn main() {
     let fromArgs = if argCount(()) > 0 { argAt(0) } else { "" };
     let path = if strLength(fromArgs) > 0 { fromArgs } else { envVar("FROTTLE_PROGRAM") };

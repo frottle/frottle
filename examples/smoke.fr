@@ -39,6 +39,7 @@ fn distSquared(p: Point) -> Int {
     p.x * p.x + p.y * p.y
 }
 
+#[unconfined]
 fn main() {
     let p = makePoint(3, 4);
     let t = Node(Leaf, 42, Leaf);

@@ -12,8 +12,16 @@ Rattle's surface feel, a pure functional core, and its own identity:
 - first-class functions, closures, and partial application;
 - Hindley–Milner type inference with explicit generic signatures;
 - recursive functions, local recursive bindings, and mutual recursion;
-- runtime-checked `requires` and `ensures` contracts;
+- runtime-checked `requires` and `ensures` contracts with `#[contracts(off)]`
+  opt-out, static rejection of false clauses, and `#[total]` / `#[never_panics]`
+  attribute checks;
+- purity by default with effect tracking: IO, mutable spaces, global float
+  flags, and host primitives require an explicit `#[unconfined]` annotation
+  checked by the typechecker;
 - a prelude with `List`, `Option`, `Result`, and common higher-order functions;
+- contiguous `Array<T>` values with `arrayNew`, `arrayGet`, `arraySet`,
+  `arrayLength`, `arraySlice`, `arrayToList`, `arrayMap`, `arrayFold`,
+  `u8DotI8Array`, and `dequantizeU8Array`;
 - `Float` arithmetic, `f16`/`bf16`/`fp8` conversions, FTZ/DAZ subnormal
   control, `erf`/`erfc`, and quantized dequantization/dot-product helpers;
 - a hybrid diff-based memory manager (spaces, structural diffs, compaction,
@@ -27,7 +35,8 @@ Rattle's surface feel, a pure functional core, and its own identity:
 
 All toolchain source in this repository is Frottle. There is no Rust source
 here. `bootstrap/frottle-seed` is a prebuilt stage-0 seed binary used only to
-start the self-hosted interpreter; see `bootstrap/README.md`.
+start the self-hosted interpreter; its SHA-256, source commit in git history,
+and reproducible build recipe are documented in `bootstrap/README.md`.
 
 See [`AUDIT_RESPONSE.md`](AUDIT_RESPONSE.md) for how Frottle addresses the
 ML/architecture audit and the lineage/attribution audit.
@@ -119,7 +128,11 @@ fn add(a: Int, b: Int) -> Int { a + b }
 
 Type parameters are declared explicitly (`fn map<T, U>(...)`), and calls
 instantiate them automatically. Type inference fills in local bindings,
-closures, and expressions.
+closures, and expressions. Multi-argument functions are curried:
+`add(10)` has type `Int -> Int` (printed by `frottle eval 'add(10)'`), and
+`fn(A, B) -> C` is the declaration syntax for function values. Prefer
+qualified constructors (`Tree::Leaf`) in large programs; unique short names
+are accepted as a convenience.
 
 ### Floats and quantized math
 
@@ -143,6 +156,38 @@ fn dot(a: List<Int>, b: List<Int>) -> Int {
   `floatControlState(())`.
 - Quantized helpers: `dequantizeU8`, `dequantizeI8`, `u8DotI8`.
 
+### Purity and effects
+
+Frottle's core is pure by default. Functions that use IO, mutable spaces,
+host queries, global float flags, or other effectful primitives must be
+annotated with `#[unconfined]`; the typechecker rejects effectful calls from
+unannotated functions. A pure function cannot call an `#[unconfined]`
+function. This keeps referential transparency of the pure subset explicit and
+auditable:
+
+```frottle
+#[unconfined]
+fn main() -> Unit {
+    println("effects are explicit")
+}
+```
+
+### Contracts, attributes, and totality
+
+`requires`/`ensures` are runtime assertions (Eiffel-style), not a static proof
+oracle. Literal `false` clauses are rejected at compile time, literal `true`
+clauses are elided, and `#[contracts(off)]` explicitly disables runtime
+contract evaluation for a function while still typechecking the clauses.
+
+Attributes have real semantics:
+
+- `#[total]` requires a base case (`if`/`match`) and every recursive self-call
+  to decrease an argument (`n - 1` or a variable bound inside a matched
+  constructor/tuple pattern).
+- `#[never_panics]` rejects division/remainder and panic-prone builtins in the
+  function body.
+- `#[unconfined]` permits effects; without it a function must be pure.
+
 ### Diff-based memory management
 
 Frottle values are normally managed as immutable values. On top of that, the
@@ -164,13 +209,34 @@ let stats = memoryStats(());           // hybrid manager counters
 
 The hybrid policy chooses a structural diff when it is cheaper than replacing
 the whole value and the patch chain has room; otherwise it performs a normal
-replacement. Chains are compacted automatically (`spaceCompact` forces it).
+replacement. Diff work is bounded: updates whose combined value size exceeds
+the diff budget (4096 nodes) fall back to normal replacement, so the hot path
+is bounded. Chains are compacted automatically (`spaceCompact` forces it).
 `spaceFree` returns a slot to the free list, and generation-tagged handles
-reject stale reads after free/reuse.
+reject stale reads after free/reuse. `spaceTryRead` returns `Option<T>` so
+callers can handle a dead handle without a runtime abort.
 
-Builtins: `spaceNew`, `spaceRead`, `spaceUpdate`, `spaceUpdateNormal`,
-`spaceUpdateDiff`, `spaceCompact`, `spaceFree`, `spaceAlive`, `spaceDiffDepth`,
-`spaceIsDiff`, `memoryStats`, `memoryResetStats`.
+Builtins: `spaceNew`, `spaceRead`, `spaceTryRead`, `spaceUpdate`,
+`spaceUpdateNormal`, `spaceUpdateDiff`, `spaceCompact`, `spaceFree`,
+`spaceAlive`, `spaceDiffDepth`, `spaceIsDiff`, `memoryStats`,
+`memoryResetStats`. `spaceDiffDepth`, `spaceIsDiff`, and `spaceCompact` are
+diagnostic/maintenance helpers; the semantic API is `spaceNew`/`spaceRead`/
+`spaceTryRead`/`spaceUpdate`/`spaceFree`.
+
+### Contiguous arrays
+
+`Array<T>` values are contiguous and indexed in O(1), unlike cons lists:
+
+```frottle
+let a = arrayNew([1, 2, 3]);
+let b = arraySet(a, 1, 9);          // immutable update, O(n) copy
+let n = arrayLength(a);             // 3
+let dot = u8DotI8Array(a, arrayNew([4, -5, 6])); // 12
+```
+
+`arrayMap`, `arrayFold`, `arraySlice`, `arrayToList`, `dequantizeU8Array`
+round out the array API. Arrays are immutable values, so they are pure and
+do not require `#[unconfined]`.
 
 ### Memory mapping, sockets, processes, and system access
 

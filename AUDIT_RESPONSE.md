@@ -156,7 +156,41 @@ attribution.
 - No file in this repository claims copyright over upstream tables or ports
   that it did not author.
 
-## 3. Verification
+## 3. Design critique response
+
+The design critique flagged contracts, attributes, purity, diff-memory
+aliasing, missing arrays, currying, and bootstrap trust. These are addressed
+without removing Frottle's quirks:
+
+- **Contracts:** still runtime assertions by design (no external prover), now
+  with static rejection of literal `false` clauses, elision of literal `true`
+  clauses, and an explicit `#[contracts(off)]` opt-out. The README no longer
+  implies they are static proofs.
+- **Attributes:** `#[total]` now runs a conservative termination check (base
+  case + decreasing recursive arguments), `#[never_panics]` rejects
+  division/remainder and panic-prone builtins, and `#[unconfined]` is enforced
+  by the typechecker for effectful functions.
+- **Purity:** the core is pure by default; IO, spaces, global float flags,
+  host queries, and other effects require `#[unconfined]`, and pure functions
+  may not call `#[unconfined]` functions. `setFlushToZero`/`DAZ` are
+  explicitly effectful.
+- **Diff memory:** diff work is bounded (updates larger than the 4096-node
+  budget fall back to normal storage), `spaceTryRead` returns `Option<T>` for
+  stale handles instead of aborting, and depth/introspection builtins are
+  documented as diagnostics rather than the semantic API. Spaces remain
+  first-class because diff memory is a core Frottle differentiator.
+- **Arrays:** contiguous `Array<T>` with `arrayNew`, `arrayGet`, `arraySet`,
+  `arrayLength`, `arraySlice`, `arrayToList`, `arrayMap`, `arrayFold`,
+  `u8DotI8Array`, and `dequantizeU8Array`; arrays are immutable and pure.
+- **Currying:** documented printed types (`add(10) : Int -> Int`) and
+  declaration syntax; qualified constructors are recommended.
+- **Bootstrap trust:** `bootstrap/README.md` records the seed SHA-256, the
+  exact git-history commit containing the stage-0 source, and a reproducible
+  build recipe.
+- **Frackages:** the name stays (it is part of Frottle's identity); discoverability
+  is handled through `frmanager list`/`search` and the org profile.
+
+## 4. Verification
 
 All audit-related features are covered by `cargo test` (43 tests) and the
 demo/benchmark examples:
