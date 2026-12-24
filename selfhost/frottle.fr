@@ -2723,7 +2723,8 @@ DEFINE FUNCTION knownBuiltinArity TAKING name AS String GIVING Option<Int>.
     IF elem(name, ["strConcat", "strAt", "writeFile", "floatPow", "spaceUpdate",
         "spaceUpdateNormal", "spaceUpdateDiff", "tcpListenOn", "tcpConnect", "tcpRead", "tcpWrite",
         "tcpWriteBytes",
-        "tcpSetZeroCopy", "runCommand", "whileLoop", "dequantizeI8", "u8DotI8", "mappedByteAt",
+        "tcpSetReadTimeout", "tcpSetZeroCopy", "runCommand", "whileLoop", "dequantizeI8", "u8DotI8",
+        "mappedByteAt",
         "madviseMapped", "numaBindMapped", "strContains", "strStartsWith", "arrayGet", "arrayMap",
         "u8DotI8Array", "writeBytes", "copyFile", "chmod", "downloadFile", "runFile",
         "arrayGenerate"]) THEN
@@ -3150,6 +3151,10 @@ DEFINE UNCONFINED FUNCTION callBuiltin TAKING ctx AS Ctx AND name AS String AND 
         PERFORM tcpClose(asInt(argOf(args, 0))).
         GIVE VUnit.
     OTHERWISE
+    IF name IS EQUAL TO "tcpSetReadTimeout" THEN
+        PERFORM tcpSetReadTimeout(asInt(argOf(args, 0)), asInt(argOf(args, 1))).
+        GIVE VUnit.
+    OTHERWISE
     IF name IS EQUAL TO "tcpSetZeroCopy" THEN
         PERFORM tcpSetZeroCopy(asInt(argOf(args, 0)), asBool(argOf(args, 1))).
         GIVE VUnit.
@@ -3185,6 +3190,7 @@ DEFINE UNCONFINED FUNCTION callBuiltin TAKING ctx AS Ctx AND name AS String AND 
         GIVE VUnit.
     OTHERWISE
         GIVE error("unknown builtin `" JOINED WITH name JOINED WITH "`").
+    END IF.
     END IF.
     END IF.
     END IF.
