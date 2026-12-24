@@ -47,6 +47,7 @@ pub enum Stmt {
 #[derive(Clone, Debug)]
 pub enum ExprKind {
     Int(i64),
+    Float(f64),
     Bool(bool),
     String(String),
     Unit,
@@ -154,6 +155,7 @@ pub enum PatternKind {
     Wildcard,
     Var(String),
     Int(i64),
+    Float(f64),
     Bool(bool),
     String(String),
     Unit,

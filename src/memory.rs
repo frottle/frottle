@@ -375,13 +375,15 @@ fn apply_patch(current: &Value, path: &[PathSeg], new_value: &Value) -> Result<V
 pub fn value_size(value: &Value) -> usize {
     match value {
         Value::Int(_)
+        | Value::Float(_)
         | Value::Bool(_)
         | Value::String(_)
         | Value::Unit
         | Value::Closure(_)
         | Value::Function(_)
         | Value::Builtin(_)
-        | Value::Space(_) => 1,
+        | Value::Space(_)
+        | Value::Mapped(_) => 1,
         Value::Tuple(elems) => 1 + elems.iter().map(value_size).sum::<usize>(),
         Value::Data(_, fields) => 1 + fields.iter().map(value_size).sum::<usize>(),
         Value::Record(_, fields) => 1 + fields.iter().map(|(_, v)| value_size(v)).sum::<usize>(),

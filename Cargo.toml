@@ -8,6 +8,7 @@ license = "AGPL-3.0-or-later"
 [lib]
 name = "frottle"
 path = "src/lib.rs"
+crate-type = ["rlib", "cdylib"]
 
 [[bin]]
 name = "frottle"

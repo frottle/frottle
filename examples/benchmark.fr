@@ -1,0 +1,119 @@
+// Frottle benchmark suite.
+//
+// Run with:
+//   cargo build --release
+//   ./target/release/frottle run examples/benchmark.fr
+//
+// Each section prints a checksum and elapsed milliseconds so runs can be
+// compared across builds and implementations.
+
+struct Big {
+    a: Int,
+    b: Int,
+    c: Int,
+    d: Int,
+    e: Int,
+    f: Int,
+}
+
+fn benchListSum() -> Int {
+    let start = nowNanos(());
+    let xs = range(1, 1500);
+    let total = sum(xs);
+    let end = nowNanos(());
+    println("list_sum ms=" ++ intToStr((end - start) / 1000000) ++ " checksum=" ++ intToStr(total));
+    total
+}
+
+fn benchMapFilter() -> Int {
+    let start = nowNanos(());
+    let xs = range(1, 500);
+    let mapped = map(|x: Int| x * 2, xs);
+    let filtered = filter(|x: Int| x % 4 == 0, mapped);
+    let total = sum(filtered);
+    let end = nowNanos(());
+    println("map_filter ms=" ++ intToStr((end - start) / 1000000) ++ " checksum=" ++ intToStr(total));
+    total
+}
+
+fn quantLoop(a: List<Int>, b: List<Int>, n: Int, acc: Int) -> Int {
+    if n <= 0 {
+        acc
+    } else {
+        quantLoop(a, b, n - 1, acc + u8DotI8(a, b))
+    }
+}
+
+fn benchQuantizedDot() -> Int {
+    let a = range(0, 255);
+    let b = map(|x: Int| (x % 127) - 63, range(0, 255));
+    let start = nowNanos(());
+    let total = quantLoop(a, b, 200, 0);
+    let end = nowNanos(());
+    println("quantized_dot ms=" ++ intToStr((end - start) / 1000000) ++ " checksum=" ++ intToStr(total));
+    total
+}
+
+fn diffLoop(s: Space<Big>, n: Int) -> Unit {
+    if n <= 0 {
+        ()
+    } else {
+        spaceUpdate(s, Big { a: 1, b: n, c: 3, d: 4, e: 5, f: 6 });
+        diffLoop(s, n - 1)
+    }
+}
+
+fn benchDiffMemory() -> Int {
+    let start = nowNanos(());
+    let s = spaceNew(Big { a: 1, b: 2, c: 3, d: 4, e: 5, f: 6 });
+    diffLoop(s, 200);
+    let v = spaceRead(s);
+    let end = nowNanos(());
+    println("diff_memory ms=" ++ intToStr((end - start) / 1000000) ++ " b=" ++ intToStr(v.b) ++ " " ++ memoryStats(()));
+    v.b
+}
+
+fn normalLoop(s: Space<Big>, n: Int) -> Unit {
+    if n <= 0 {
+        ()
+    } else {
+        spaceUpdateNormal(s, Big { a: 1, b: n, c: 3, d: 4, e: 5, f: 6 });
+        normalLoop(s, n - 1)
+    }
+}
+
+fn benchNormalMemory() -> Int {
+    let start = nowNanos(());
+    let s = spaceNew(Big { a: 1, b: 2, c: 3, d: 4, e: 5, f: 6 });
+    normalLoop(s, 200);
+    let v = spaceRead(s);
+    let end = nowNanos(());
+    println("normal_memory ms=" ++ intToStr((end - start) / 1000000) ++ " b=" ++ intToStr(v.b) ++ " " ++ memoryStats(()));
+    v.b
+}
+
+fn floatLoop(n: Int, acc: Float) -> Float {
+    if n <= 0 {
+        acc
+    } else {
+        floatLoop(n - 1, acc + erf(0.001 * intToFloat(n)))
+    }
+}
+
+fn benchFloatMath() -> Int {
+    let start = nowNanos(());
+    let r = floatLoop(1500, 0.0);
+    let end = nowNanos(());
+    println("float_math ms=" ++ intToStr((end - start) / 1000000) ++ " checksum=" ++ floatToStr(r));
+    floatToInt(r * 1000.0)
+}
+
+fn main() {
+    let a = benchListSum();
+    let b = benchMapFilter();
+    let c = benchQuantizedDot();
+    let d = benchDiffMemory();
+    let e = benchNormalMemory();
+    let f = benchFloatMath();
+    println("total_checksum=" ++ intToStr(a + b + c + d + e + f));
+}

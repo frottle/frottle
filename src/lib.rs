@@ -5,8 +5,11 @@ pub mod eval;
 pub mod infer;
 pub mod lexer;
 pub mod memory;
+pub mod net;
+pub mod numeric;
 pub mod parser;
 pub mod span;
+pub mod sys;
 pub mod types;
 
 use crate::ast::Decl;
@@ -18,7 +21,7 @@ use crate::types::{Scheme, Type};
 
 pub const PRELUDE_SOURCE: &str = include_str!("../lib/prelude.fr");
 
-const EVAL_STACK_SIZE: usize = 64 * 1024 * 1024;
+const EVAL_STACK_SIZE: usize = 128 * 1024 * 1024;
 
 /// Run a computation on a thread with a large stack so that deep (but bounded)
 /// recursion in the parser, type checker, and evaluator cannot abort the
@@ -178,5 +181,72 @@ impl Session {
             let mut tc = self.tc.clone();
             tc.infer_expr_type(&expr)
         })
+    }
+}
+
+fn to_c_string(text: String) -> *mut std::os::raw::c_char {
+    std::ffi::CString::new(text)
+        .unwrap_or_else(|_| std::ffi::CString::new("error: result contained a NUL byte").unwrap())
+        .into_raw()
+}
+
+/// C ABI: evaluate an expression with the prelude. Returns an allocated string
+/// that must be released with `frottle_free_string`.
+///
+/// # Safety
+/// `source` must be a valid NUL-terminated C string pointer.
+#[no_mangle]
+pub unsafe extern "C" fn frottle_eval(
+    source: *const std::os::raw::c_char,
+) -> *mut std::os::raw::c_char {
+    if source.is_null() {
+        return to_c_string("error: null source pointer".to_string());
+    }
+    let src = match unsafe { std::ffi::CStr::from_ptr(source) }.to_str() {
+        Ok(s) => s,
+        Err(_) => return to_c_string("error: source is not valid UTF-8".to_string()),
+    };
+    match eval_expression(src) {
+        Ok((ty, value)) => to_c_string(format!(
+            "{} : {}",
+            crate::eval::format_value(&value, true),
+            ty.pretty()
+        )),
+        Err(e) => to_c_string(format!("error: {}", e)),
+    }
+}
+
+/// C ABI: typecheck and run a Frottle program, calling `main`.
+///
+/// # Safety
+/// `source` must be a valid NUL-terminated C string pointer.
+#[no_mangle]
+pub unsafe extern "C" fn frottle_run(
+    source: *const std::os::raw::c_char,
+) -> *mut std::os::raw::c_char {
+    if source.is_null() {
+        return to_c_string("error: null source pointer".to_string());
+    }
+    let src = match unsafe { std::ffi::CStr::from_ptr(source) }.to_str() {
+        Ok(s) => s,
+        Err(_) => return to_c_string("error: source is not valid UTF-8".to_string()),
+    };
+    match run_source(src) {
+        Ok(value) => to_c_string(crate::eval::format_value(&value, true)),
+        Err(e) => to_c_string(format!("error: {}", e)),
+    }
+}
+
+/// C ABI: free a string returned by `frottle_eval` or `frottle_run`.
+///
+/// # Safety
+/// `ptr` must be null or a pointer returned by `frottle_eval`/`frottle_run`
+/// that has not already been freed.
+#[no_mangle]
+pub unsafe extern "C" fn frottle_free_string(ptr: *mut std::os::raw::c_char) {
+    if !ptr.is_null() {
+        unsafe {
+            let _ = std::ffi::CString::from_raw(ptr);
+        }
     }
 }

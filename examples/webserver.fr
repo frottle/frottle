@@ -1,0 +1,85 @@
+// A small HTTP webserver written in Frottle.
+//
+// Run with:
+//   frottle run examples/webserver.fr
+// or choose a port:
+//   FROTTLE_PORT=18080 frottle run examples/webserver.fr
+//
+// Request statistics live in a diff-managed memory space: each request
+// updates only the changed fields of the State record, and /stats reports the
+// hybrid memory manager counters.
+
+struct State {
+    requests: Int,
+    rootHits: Int,
+}
+
+fn envPort() -> Int {
+    let raw = envVar("FROTTLE_PORT");
+    if strLength(raw) == 0 { 8080 } else { strToInt(raw) }
+}
+
+fn findSpace(s: String, i: Int) -> Int {
+    if i >= strLength(s) {
+        i
+    } else if strAt(s, i) == " " {
+        i
+    } else {
+        findSpace(s, i + 1)
+    }
+}
+
+fn requestPath(req: String) -> String {
+    let first = findSpace(req, 0);
+    if first >= strLength(req) {
+        "/"
+    } else {
+        let second = findSpace(req, first + 1);
+        strSlice(req, first + 1, second)
+    }
+}
+
+fn httpResponse(status: String, body: String) -> String {
+    "HTTP/1.1 " ++ status
+        ++ "\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: "
+        ++ intToStr(strLength(body))
+        ++ "\r\nConnection: close\r\n\r\n"
+        ++ body
+}
+
+fn route(path: String, state: Space<State>) -> (String, String) {
+    if path == "/" {
+        ("200 OK", "Hello from Frottle! Programming in Frottle is called frotting.\n")
+    } else if path == "/stats" {
+        ("200 OK", show(spaceRead(state)) ++ "\n" ++ memoryStats(()) ++ "\n")
+    } else if path == "/health" {
+        ("200 OK", "ok\n")
+    } else {
+        ("404 Not Found", "not found: " ++ path ++ "\n")
+    }
+}
+
+fn handleClient(client: Int, state: Space<State>) -> Unit {
+    let req = tcpRead(client, 4096);
+    let path = requestPath(req);
+    let cur = spaceRead(state);
+    let hits = if path == "/" { cur.rootHits + 1 } else { cur.rootHits };
+    spaceUpdate(state, State { requests: cur.requests + 1, rootHits: hits });
+    let (status, body) = route(path, state);
+    tcpWrite(client, httpResponse(status, body));
+    tcpClose(client)
+}
+
+fn serve(listener: Int, state: Space<State>) -> Unit {
+    let client = tcpAccept(listener);
+    handleClient(client, state);
+    serve(listener, state)
+}
+
+fn main() {
+    let port = envPort();
+    let state = spaceNew(State { requests: 0, rootHits: 0 });
+    let listener = tcpListen(port);
+    println("Frottle webserver listening on http://127.0.0.1:" ++ intToStr(port));
+    serve(listener, state)
+}

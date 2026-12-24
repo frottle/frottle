@@ -4,6 +4,7 @@ use crate::span::Span;
 #[derive(Clone, Debug, PartialEq)]
 pub enum TokenKind {
     Int(i64),
+    Float(f64),
     Str(String),
     Ident(String),
     LParen,
@@ -44,6 +45,7 @@ impl TokenKind {
     pub fn describe(&self) -> String {
         match self {
             TokenKind::Int(n) => format!("integer {}", n),
+            TokenKind::Float(n) => format!("float {}", n),
             TokenKind::Str(s) => format!("string {:?}", s),
             TokenKind::Ident(s) => format!("`{}`", s),
             TokenKind::LParen => "`(`".to_string(),
@@ -88,7 +90,49 @@ pub struct Token {
     pub span: Span,
 }
 
+fn is_forbidden_source_char(c: char) -> bool {
+    if c == '\n' || c == '\r' || c == '\t' {
+        return false;
+    }
+    if c.is_control() {
+        return true;
+    }
+    let cp = c as u32;
+    matches!(
+        cp,
+        0x00AD
+            | 0x061C
+            | 0x180E
+            | 0x200B..=0x200F
+            | 0x202A..=0x202E
+            | 0x2060..=0x206F
+            | 0xFEFF
+            | 0xFFF9..=0xFFFB
+            | 0xE0000..=0xE007F
+    )
+}
+
 pub fn lex(source: &str) -> Result<Vec<Token>> {
+    let mut scan_line = 1usize;
+    let mut scan_col = 1usize;
+    for ch in source.chars() {
+        if is_forbidden_source_char(ch) {
+            return Err(Error::at(
+                format!(
+                    "disallowed invisible or control character U+{:04X} in source",
+                    ch as u32
+                ),
+                Span::new(scan_line, scan_col),
+            ));
+        }
+        if ch == '\n' {
+            scan_line += 1;
+            scan_col = 1;
+        } else {
+            scan_col += 1;
+        }
+    }
+
     let chars: Vec<char> = source.chars().collect();
     let mut i = 0usize;
     let mut line = 1usize;
@@ -149,25 +193,58 @@ pub fn lex(source: &str) -> Result<Vec<Token>> {
 
         let span = Span::new(line, col);
         if c.is_ascii_digit() {
-            let mut value: i64 = 0;
+            let start_i = i;
             while i < chars.len() && chars[i].is_ascii_digit() {
-                let digit = chars[i] as i64 - '0' as i64;
-                value = value
-                    .checked_mul(10)
-                    .and_then(|v| v.checked_add(digit))
-                    .ok_or_else(|| Error::at("integer literal is out of range", span))?;
                 advance(&mut i, &mut line, &mut col, &chars);
+            }
+            let mut is_float = false;
+            if i + 1 < chars.len() && chars[i] == '.' && chars[i + 1].is_ascii_digit() {
+                is_float = true;
+                advance(&mut i, &mut line, &mut col, &chars);
+                while i < chars.len() && chars[i].is_ascii_digit() {
+                    advance(&mut i, &mut line, &mut col, &chars);
+                }
+            }
+            if i < chars.len() && (chars[i] == 'e' || chars[i] == 'E') {
+                let mut j = i + 1;
+                if j < chars.len() && (chars[j] == '+' || chars[j] == '-') {
+                    j += 1;
+                }
+                if j < chars.len() && chars[j].is_ascii_digit() {
+                    is_float = true;
+                    advance(&mut i, &mut line, &mut col, &chars);
+                    if i < chars.len() && (chars[i] == '+' || chars[i] == '-') {
+                        advance(&mut i, &mut line, &mut col, &chars);
+                    }
+                    while i < chars.len() && chars[i].is_ascii_digit() {
+                        advance(&mut i, &mut line, &mut col, &chars);
+                    }
+                }
             }
             if i < chars.len() && (chars[i].is_alphabetic() || chars[i] == '_') {
                 return Err(Error::at(
-                    format!("invalid character `{}` after integer literal", chars[i]),
+                    format!("invalid character `{}` after numeric literal", chars[i]),
                     span,
                 ));
             }
-            tokens.push(Token {
-                kind: TokenKind::Int(value),
-                span,
-            });
+            let text: String = chars[start_i..i].iter().collect();
+            if is_float {
+                let value: f64 = text
+                    .parse()
+                    .map_err(|_| Error::at("invalid float literal", span))?;
+                tokens.push(Token {
+                    kind: TokenKind::Float(value),
+                    span,
+                });
+            } else {
+                let value: i64 = text
+                    .parse()
+                    .map_err(|_| Error::at("integer literal is out of range", span))?;
+                tokens.push(Token {
+                    kind: TokenKind::Int(value),
+                    span,
+                });
+            }
             continue;
         }
 

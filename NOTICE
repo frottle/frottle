@@ -4,6 +4,13 @@ Copyright 2026 morawskidotmy
 Frottle is licensed under the GNU Affero General Public License v3.0 or later
 (see LICENSE). It is a functional language in the style of Rattle.
 
+The Frottle implementation in src/, lib/, examples/, and tests/ is original
+code written for this repository and uses no third-party crates. Design
+inspiration (no code copied) comes from:
+- Write You a Haskell (Stephen Diehl) for the HM type inference structure;
+- DiffMem (https://github.com/Growth-Kinetics/DiffMem, MIT) and DiffKV
+  (https://arxiv.org/html/2412.03131v3) for differential memory management.
+
 The original Rattle, AnTT, and x86-model artifacts are kept for reference in
 rattle/, antt/, and x86-model/ under their original licenses and notices:
 

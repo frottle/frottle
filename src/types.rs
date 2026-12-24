@@ -4,6 +4,7 @@ use std::fmt;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Type {
     Int,
+    Float,
     Bool,
     String,
     Unit,
@@ -41,6 +42,7 @@ impl fmt::Display for Type {
 fn fmt_type(ty: &Type, prec: u8, names: Option<&HashMap<usize, String>>) -> String {
     match ty {
         Type::Int => "Int".to_string(),
+        Type::Float => "Float".to_string(),
         Type::Bool => "Bool".to_string(),
         Type::String => "String".to_string(),
         Type::Unit => "Unit".to_string(),

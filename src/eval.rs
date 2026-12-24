@@ -5,11 +5,38 @@ use std::sync::{Arc, RwLock};
 use crate::ast::*;
 use crate::error::{Error, Result};
 use crate::memory::{MemoryManager, SpaceRef};
+use crate::net::NetState;
 use crate::span::Span;
+use crate::sys::MappedFile;
+
+#[derive(Clone, Copy, Debug, Default)]
+pub struct FloatControl {
+    pub ftz: bool,
+    pub daz: bool,
+}
+
+impl FloatControl {
+    pub fn input(&self, x: f64) -> f64 {
+        if self.daz && x != 0.0 && x.abs() < f64::MIN_POSITIVE {
+            0.0
+        } else {
+            x
+        }
+    }
+
+    pub fn output(&self, x: f64) -> f64 {
+        if self.ftz && x != 0.0 && x.abs() < f64::MIN_POSITIVE {
+            0.0
+        } else {
+            x
+        }
+    }
+}
 
 #[derive(Clone)]
 pub enum Value {
     Int(i64),
+    Float(f64),
     Bool(bool),
     String(String),
     Unit,
@@ -17,6 +44,7 @@ pub enum Value {
     Data(String, Vec<Value>),
     Record(String, Vec<(String, Value)>),
     Space(SpaceRef),
+    Mapped(Arc<MappedFile>),
     Closure(Arc<Closure>),
     Function(Arc<UserFunction>),
     Builtin(Arc<Builtin>),
@@ -83,6 +111,7 @@ impl Value {
     pub fn type_name(&self) -> &'static str {
         match self {
             Value::Int(_) => "Int",
+            Value::Float(_) => "Float",
             Value::Bool(_) => "Bool",
             Value::String(_) => "String",
             Value::Unit => "Unit",
@@ -90,6 +119,7 @@ impl Value {
             Value::Data(_, _) => "enum",
             Value::Record(_, _) => "struct",
             Value::Space(_) => "Space",
+            Value::Mapped(_) => "Mapped",
             Value::Closure(_) | Value::Function(_) | Value::Builtin(_) => "function",
         }
     }
@@ -115,6 +145,7 @@ fn short_ctor_name(name: &str) -> &str {
 pub fn format_value(value: &Value, quote_strings: bool) -> String {
     match value {
         Value::Int(n) => n.to_string(),
+        Value::Float(n) => format!("{:?}", n),
         Value::Bool(b) => b.to_string(),
         Value::String(s) => {
             if quote_strings {
@@ -178,6 +209,7 @@ pub fn format_value(value: &Value, quote_strings: bool) -> String {
             }
         }
         Value::Space(handle) => format!("Space#{}", handle.id),
+        Value::Mapped(mapped) => format!("<mapped {} bytes>", mapped.len()),
         Value::Closure(_) => "<function>".to_string(),
         Value::Function(f) => {
             if f.collected.is_empty() {
@@ -199,6 +231,7 @@ pub fn format_value(value: &Value, quote_strings: bool) -> String {
 pub fn values_equal(a: &Value, b: &Value) -> bool {
     match (a, b) {
         (Value::Int(x), Value::Int(y)) => x == y,
+        (Value::Float(x), Value::Float(y)) => x == y,
         (Value::Bool(x), Value::Bool(y)) => x == y,
         (Value::String(x), Value::String(y)) => x == y,
         (Value::Unit, Value::Unit) => true,
@@ -219,6 +252,7 @@ pub fn values_equal(a: &Value, b: &Value) -> bool {
                     .all(|((n1, v1), (n2, v2))| n1 == n2 && values_equal(v1, v2))
         }
         (Value::Space(x), Value::Space(y)) => x == y,
+        (Value::Mapped(x), Value::Mapped(y)) => Arc::ptr_eq(x, y),
         (Value::Closure(x), Value::Closure(y)) => Arc::ptr_eq(x, y),
         (Value::Function(x), Value::Function(y)) => Arc::ptr_eq(x, y),
         (Value::Builtin(x), Value::Builtin(y)) => Arc::ptr_eq(x, y),
@@ -233,6 +267,8 @@ pub struct Evaluator {
     pub expr_depth: usize,
     pub max_expr_depth: usize,
     pub memory: MemoryManager,
+    pub float_control: FloatControl,
+    pub net: NetState,
     pub short_ctors: HashMap<String, String>,
     pub ambiguous_ctors: HashSet<String>,
     pub struct_fields: HashMap<String, Vec<String>>,
@@ -248,6 +284,8 @@ impl Evaluator {
             expr_depth: 0,
             max_expr_depth: 8_000,
             memory: MemoryManager::new(),
+            float_control: FloatControl::default(),
+            net: NetState::new(),
             short_ctors: HashMap::new(),
             ambiguous_ctors: HashSet::new(),
             struct_fields: HashMap::new(),
@@ -407,6 +445,7 @@ impl Evaluator {
                 true
             }
             PatternKind::Int(n) => matches!(value, Value::Int(v) if v == n),
+            PatternKind::Float(n) => matches!(value, Value::Float(v) if v == n),
             PatternKind::Bool(b) => matches!(value, Value::Bool(v) if v == b),
             PatternKind::String(s) => matches!(value, Value::String(v) if v == s),
             PatternKind::Unit => matches!(value, Value::Unit),
@@ -451,6 +490,7 @@ impl Evaluator {
     fn eval_inner(&mut self, expr: &Expr, env: &Arc<EnvNode>) -> Result<Value> {
         match &expr.kind {
             ExprKind::Int(n) => Ok(Value::Int(*n)),
+            ExprKind::Float(n) => Ok(Value::Float(*n)),
             ExprKind::Bool(b) => Ok(Value::Bool(*b)),
             ExprKind::String(s) => Ok(Value::String(s.clone())),
             ExprKind::Unit => Ok(Value::Unit),
@@ -652,8 +692,15 @@ impl Evaluator {
                 .checked_neg()
                 .map(Value::Int)
                 .ok_or_else(|| Error::at("integer overflow in negation", span)),
+            Value::Float(f) => {
+                let v = self.float_control.input(f);
+                Ok(Value::Float(self.float_control.output(-v)))
+            }
             other => Err(Error::at(
-                format!("negation expects Int, found {}", other.type_name()),
+                format!(
+                    "negation expects Int or Float, found {}",
+                    other.type_name()
+                ),
                 span,
             )),
         }
@@ -795,10 +842,18 @@ impl Evaluator {
             BinOp::Eq => Ok(Value::Bool(values_equal(&lv, &rv))),
             BinOp::Ne => Ok(Value::Bool(!values_equal(&lv, &rv))),
             BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Mod => {
-                apply_arith(op, &lv, &rv, left_span, right_span, span)
+                apply_arith(
+                    op,
+                    &lv,
+                    &rv,
+                    left_span,
+                    right_span,
+                    span,
+                    self.float_control,
+                )
             }
             BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => {
-                apply_cmp(op, &lv, &rv, left_span, right_span)
+                apply_cmp(op, &lv, &rv, left_span, right_span, self.float_control)
             }
             BinOp::StrConcat => match (&lv, &rv) {
                 (Value::String(a), Value::String(b)) => Ok(Value::String(format!("{}{}", a, b))),
@@ -1084,7 +1139,23 @@ fn apply_arith(
     left_span: Span,
     right_span: Span,
     span: Span,
+    ctl: FloatControl,
 ) -> Result<Value> {
+    if let (Value::Float(x), Value::Float(y)) = (lv, rv) {
+        if op == BinOp::Mod {
+            return Err(Error::at("operator `%` expects Int, found Float", span));
+        }
+        let x = ctl.input(*x);
+        let y = ctl.input(*y);
+        let r = match op {
+            BinOp::Add => x + y,
+            BinOp::Sub => x - y,
+            BinOp::Mul => x * y,
+            BinOp::Div => x / y,
+            _ => unreachable!(),
+        };
+        return Ok(Value::Float(ctl.output(r)));
+    }
     let a = expect_int(lv, op, left_span)?;
     let b = expect_int(rv, op, right_span)?;
     let result = match op {
@@ -1135,7 +1206,20 @@ fn apply_cmp(
     rv: &Value,
     left_span: Span,
     right_span: Span,
+    ctl: FloatControl,
 ) -> Result<Value> {
+    if let (Value::Float(x), Value::Float(y)) = (lv, rv) {
+        let x = ctl.input(*x);
+        let y = ctl.input(*y);
+        let r = match op {
+            BinOp::Lt => x < y,
+            BinOp::Le => x <= y,
+            BinOp::Gt => x > y,
+            BinOp::Ge => x >= y,
+            _ => unreachable!(),
+        };
+        return Ok(Value::Bool(r));
+    }
     let a = expect_int(lv, op, left_span)?;
     let b = expect_int(rv, op, right_span)?;
     let r = match op {

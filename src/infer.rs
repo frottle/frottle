@@ -7,6 +7,18 @@ use crate::types::{Scheme, Type, SCHEME_VAR_BASE};
 
 pub type TypeEnv = HashMap<String, Scheme>;
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum CovPat {
+    Wild,
+    Bool(bool),
+    Unit,
+    Tuple(Vec<CovPat>),
+    Ctor(String, Vec<CovPat>),
+    IntLit(i64),
+    FloatLit(u64),
+    StrLit(String),
+}
+
 #[derive(Clone, Debug)]
 pub struct CtorInfo {
     pub arity: usize,
@@ -146,6 +158,219 @@ pub fn builtin_type_env() -> TypeEnv {
         Scheme::mono(Type::fun(Type::Unit, Type::String)),
     );
 
+    // Float, low-precision formats, subnormal control, and quantized math.
+    env.insert(
+        "floatToStr".to_string(),
+        Scheme::mono(Type::fun(Type::Float, Type::String)),
+    );
+    env.insert(
+        "strToFloat".to_string(),
+        Scheme::mono(Type::fun(Type::String, Type::Float)),
+    );
+    env.insert(
+        "intToFloat".to_string(),
+        Scheme::mono(Type::fun(Type::Int, Type::Float)),
+    );
+    env.insert(
+        "floatToInt".to_string(),
+        Scheme::mono(Type::fun(Type::Float, Type::Int)),
+    );
+    env.insert(
+        "setFlushToZero".to_string(),
+        Scheme::mono(Type::fun(Type::Bool, Type::Unit)),
+    );
+    env.insert(
+        "setDenormalsAreZero".to_string(),
+        Scheme::mono(Type::fun(Type::Bool, Type::Unit)),
+    );
+    env.insert(
+        "floatControlState".to_string(),
+        Scheme::mono(Type::fun(Type::Unit, Type::Tuple(vec![Type::Bool, Type::Bool]))),
+    );
+    for name in ["floatSqrt", "floatExp", "floatLog", "floatTanh", "floatSin", "floatCos", "erf", "erfc"] {
+        env.insert(
+            name.to_string(),
+            Scheme::mono(Type::fun(Type::Float, Type::Float)),
+        );
+    }
+    env.insert(
+        "floatPow".to_string(),
+        Scheme::mono(Type::fun(Type::Float, Type::fun(Type::Float, Type::Float))),
+    );
+    for name in ["toF16", "toBF16", "toFP8"] {
+        env.insert(
+            name.to_string(),
+            Scheme::mono(Type::fun(Type::Float, Type::Int)),
+        );
+    }
+    for name in ["fromF16", "fromBF16", "fromFP8"] {
+        env.insert(
+            name.to_string(),
+            Scheme::mono(Type::fun(Type::Int, Type::Float)),
+        );
+    }
+    env.insert(
+        "dequantizeU8".to_string(),
+        Scheme::mono(Type::fun(
+            Type::Con("List".to_string(), vec![Type::Int]),
+            Type::fun(
+                Type::Float,
+                Type::fun(
+                    Type::Int,
+                    Type::Con("List".to_string(), vec![Type::Float]),
+                ),
+            ),
+        )),
+    );
+    env.insert(
+        "dequantizeI8".to_string(),
+        Scheme::mono(Type::fun(
+            Type::Con("List".to_string(), vec![Type::Int]),
+            Type::fun(
+                Type::Float,
+                Type::Con("List".to_string(), vec![Type::Float]),
+            ),
+        )),
+    );
+    env.insert(
+        "u8DotI8".to_string(),
+        Scheme::mono(Type::fun(
+            Type::Con("List".to_string(), vec![Type::Int]),
+            Type::fun(
+                Type::Con("List".to_string(), vec![Type::Int]),
+                Type::Int,
+            ),
+        )),
+    );
+
+    // Memory mapping, sockets, processes, and CPU topology.
+    env.insert(
+        "mapFile".to_string(),
+        Scheme::mono(Type::fun(Type::String, Type::Con("Mapped".to_string(), vec![]))),
+    );
+    env.insert(
+        "mappedLength".to_string(),
+        Scheme::mono(Type::fun(Type::Con("Mapped".to_string(), vec![]), Type::Int)),
+    );
+    env.insert(
+        "mappedSlice".to_string(),
+        Scheme::mono(Type::fun(
+            Type::Con("Mapped".to_string(), vec![]),
+            Type::fun(
+                Type::Int,
+                Type::fun(Type::Int, Type::String),
+            ),
+        )),
+    );
+    env.insert(
+        "mappedByteAt".to_string(),
+        Scheme::mono(Type::fun(
+            Type::Con("Mapped".to_string(), vec![]),
+            Type::fun(Type::Int, Type::Int),
+        )),
+    );
+    for name in ["mlockMapped", "munlockMapped"] {
+        env.insert(
+            name.to_string(),
+            Scheme::mono(Type::fun(Type::Con("Mapped".to_string(), vec![]), Type::Unit)),
+        );
+    }
+    env.insert(
+        "madviseMapped".to_string(),
+        Scheme::mono(Type::fun(
+            Type::Con("Mapped".to_string(), vec![]),
+            Type::fun(Type::Int, Type::Unit),
+        )),
+    );
+    env.insert(
+        "numaBindMapped".to_string(),
+        Scheme::mono(Type::fun(
+            Type::Con("Mapped".to_string(), vec![]),
+            Type::fun(Type::Int, Type::Unit),
+        )),
+    );
+    env.insert(
+        "readFileDirect".to_string(),
+        Scheme::mono(Type::fun(Type::String, Type::String)),
+    );
+    env.insert(
+        "tcpListen".to_string(),
+        Scheme::mono(Type::fun(Type::Int, Type::Int)),
+    );
+    env.insert(
+        "tcpListenOn".to_string(),
+        Scheme::mono(Type::fun(
+            Type::String,
+            Type::fun(Type::Int, Type::Int),
+        )),
+    );
+    env.insert(
+        "tcpLocalPort".to_string(),
+        Scheme::mono(Type::fun(Type::Int, Type::Int)),
+    );
+    env.insert(
+        "tcpAccept".to_string(),
+        Scheme::mono(Type::fun(Type::Int, Type::Int)),
+    );
+    env.insert(
+        "tcpConnect".to_string(),
+        Scheme::mono(Type::fun(
+            Type::String,
+            Type::fun(Type::Int, Type::Int),
+        )),
+    );
+    env.insert(
+        "tcpRead".to_string(),
+        Scheme::mono(Type::fun(
+            Type::Int,
+            Type::fun(Type::Int, Type::String),
+        )),
+    );
+    env.insert(
+        "tcpWrite".to_string(),
+        Scheme::mono(Type::fun(
+            Type::Int,
+            Type::fun(Type::String, Type::Unit),
+        )),
+    );
+    env.insert(
+        "tcpClose".to_string(),
+        Scheme::mono(Type::fun(Type::Int, Type::Unit)),
+    );
+    env.insert(
+        "tcpSetZeroCopy".to_string(),
+        Scheme::mono(Type::fun(
+            Type::Int,
+            Type::fun(Type::Bool, Type::Unit),
+        )),
+    );
+    env.insert(
+        "envVar".to_string(),
+        Scheme::mono(Type::fun(Type::String, Type::String)),
+    );
+    env.insert(
+        "runCommand".to_string(),
+        Scheme::mono(Type::fun(
+            Type::String,
+            Type::fun(
+                Type::Con("List".to_string(), vec![Type::String]),
+                Type::String,
+            ),
+        )),
+    );
+    env.insert(
+        "nowNanos".to_string(),
+        Scheme::mono(Type::fun(Type::Unit, Type::Int)),
+    );
+    env.insert(
+        "availableParallelism".to_string(),
+        Scheme::mono(Type::fun(Type::Unit, Type::Int)),
+    );
+    env.insert(
+        "pinCpu".to_string(),
+        Scheme::mono(Type::fun(Type::Int, Type::Unit)),
+    );
+
     env
 }
 
@@ -179,7 +404,7 @@ impl TypeChecker {
             data_arities: HashMap::new(),
             rigid_scope: HashMap::new(),
             depth: 0,
-            max_depth: 3_000,
+            max_depth: 2_000,
         }
     }
 
@@ -225,6 +450,7 @@ impl TypeChecker {
         let b = self.resolve(b);
         match (&a, &b) {
             (Type::Int, Type::Int)
+            | (Type::Float, Type::Float)
             | (Type::Bool, Type::Bool)
             | (Type::String, Type::String)
             | (Type::Unit, Type::Unit) => Ok(()),
@@ -362,7 +588,7 @@ impl TypeChecker {
                     return Ok(Type::Con("Space".to_string(), vec![inner]));
                 }
                 match name.as_str() {
-                    "Int" | "Bool" | "String" | "Unit" => {
+                    "Int" | "Float" | "Bool" | "String" | "Unit" | "Mapped" => {
                         if !args.is_empty() {
                             return Err(Error::at(
                                 format!("type `{}` takes no arguments", name),
@@ -371,8 +597,10 @@ impl TypeChecker {
                         }
                         return Ok(match name.as_str() {
                             "Int" => Type::Int,
+                            "Float" => Type::Float,
                             "Bool" => Type::Bool,
                             "String" => Type::String,
+                            "Mapped" => Type::Con("Mapped".to_string(), vec![]),
                             _ => Type::Unit,
                         });
                     }
@@ -423,7 +651,10 @@ impl TypeChecker {
     }
 
     fn is_builtin_type_name(name: &str) -> bool {
-        matches!(name, "Int" | "Bool" | "String" | "Unit" | "Space")
+        matches!(
+            name,
+            "Int" | "Float" | "Bool" | "String" | "Unit" | "Space" | "Mapped"
+        )
     }
 
     fn register_short_ctor(&mut self, short: &str, full: &str, scheme: &Scheme) {
@@ -795,6 +1026,178 @@ impl TypeChecker {
         }
     }
 
+    fn to_cov_pat(&self, pat: &Pattern) -> Result<CovPat> {
+        match &pat.kind {
+            PatternKind::Wildcard | PatternKind::Var(_) => Ok(CovPat::Wild),
+            PatternKind::Bool(b) => Ok(CovPat::Bool(*b)),
+            PatternKind::Unit => Ok(CovPat::Unit),
+            PatternKind::Int(n) => Ok(CovPat::IntLit(*n)),
+            PatternKind::Float(n) => Ok(CovPat::FloatLit(n.to_bits())),
+            PatternKind::String(s) => Ok(CovPat::StrLit(s.clone())),
+            PatternKind::Tuple(ps) => {
+                let mut out = Vec::new();
+                for p in ps {
+                    out.push(self.to_cov_pat(p)?);
+                }
+                Ok(CovPat::Tuple(out))
+            }
+            PatternKind::Ctor { name, args } => {
+                let full = self.resolve_ctor_name(name, pat.span)?;
+                let mut out = Vec::new();
+                for p in args {
+                    out.push(self.to_cov_pat(p)?);
+                }
+                Ok(CovPat::Ctor(full, out))
+            }
+            PatternKind::Annotated { pattern, .. } => self.to_cov_pat(pattern),
+        }
+    }
+
+    fn covered_rows(
+        &mut self,
+        types: &[Type],
+        rows: &[Vec<CovPat>],
+        span: Span,
+    ) -> Result<bool> {
+        if types.is_empty() {
+            return Ok(!rows.is_empty());
+        }
+        if rows.is_empty() {
+            return Ok(false);
+        }
+        if rows
+            .iter()
+            .any(|row| row.iter().all(|p| matches!(p, CovPat::Wild)))
+        {
+            return Ok(true);
+        }
+        let ty = self.resolve(&types[0]);
+        let rest_types = &types[1..];
+        match ty {
+            Type::Bool => {
+                for b in [true, false] {
+                    let mut subrows = Vec::new();
+                    for row in rows {
+                        match &row[0] {
+                            CovPat::Wild => subrows.push(row[1..].to_vec()),
+                            CovPat::Bool(v) if *v == b => subrows.push(row[1..].to_vec()),
+                            _ => {}
+                        }
+                    }
+                    if !self.covered_rows(rest_types, &subrows, span)? {
+                        return Ok(false);
+                    }
+                }
+                Ok(true)
+            }
+            Type::Unit => {
+                let mut subrows = Vec::new();
+                for row in rows {
+                    if matches!(&row[0], CovPat::Wild | CovPat::Unit) {
+                        subrows.push(row[1..].to_vec());
+                    }
+                }
+                self.covered_rows(rest_types, &subrows, span)
+            }
+            Type::Tuple(elems) => {
+                let arity = elems.len();
+                let mut sub_types = elems;
+                sub_types.extend_from_slice(rest_types);
+                let mut subrows = Vec::new();
+                for row in rows {
+                    match &row[0] {
+                        CovPat::Wild => {
+                            let mut r = vec![CovPat::Wild; arity];
+                            r.extend_from_slice(&row[1..]);
+                            subrows.push(r);
+                        }
+                        CovPat::Tuple(ps) if ps.len() == arity => {
+                            let mut r = ps.clone();
+                            r.extend_from_slice(&row[1..]);
+                            subrows.push(r);
+                        }
+                        _ => {}
+                    }
+                }
+                self.covered_rows(&sub_types, &subrows, span)
+            }
+            Type::Con(ref name, ref type_args) if self.enums.contains_key(name) => {
+                let einfo = self.enums.get(name).cloned().ok_or_else(|| {
+                    Error::at(format!("internal error: unknown enum `{}`", name), span)
+                })?;
+                for variant in &einfo.variants {
+                    let info = self.ctors.get(variant).cloned().ok_or_else(|| {
+                        Error::at(format!("internal error: unknown constructor `{}`", variant), span)
+                    })?;
+                    let (raw_arg_tys, _) = self.decompose_fun(&info.scheme.ty, info.arity, span)?;
+                    let mut mapping = HashMap::new();
+                    for (i, arg) in type_args.iter().enumerate() {
+                        mapping.insert(SCHEME_VAR_BASE + i, arg.clone());
+                    }
+                    let arg_tys: Vec<Type> =
+                        raw_arg_tys.iter().map(|t| substitute(t, &mapping)).collect();
+                    let arity = info.arity;
+                    let mut sub_types = arg_tys;
+                    sub_types.extend_from_slice(rest_types);
+                    let mut subrows = Vec::new();
+                    for row in rows {
+                        match &row[0] {
+                            CovPat::Wild => {
+                                let mut r = vec![CovPat::Wild; arity];
+                                r.extend_from_slice(&row[1..]);
+                                subrows.push(r);
+                            }
+                            CovPat::Ctor(full, ps)
+                                if full == variant && ps.len() == arity =>
+                            {
+                                let mut r = ps.clone();
+                                r.extend_from_slice(&row[1..]);
+                                subrows.push(r);
+                            }
+                            _ => {}
+                        }
+                    }
+                    if !self.covered_rows(&sub_types, &subrows, span)? {
+                        return Ok(false);
+                    }
+                }
+                Ok(true)
+            }
+            _ => {
+                let mut subrows = Vec::new();
+                for row in rows {
+                    if matches!(&row[0], CovPat::Wild) {
+                        subrows.push(row[1..].to_vec());
+                    }
+                }
+                if subrows.is_empty() {
+                    return Ok(false);
+                }
+                self.covered_rows(rest_types, &subrows, span)
+            }
+        }
+    }
+
+    fn check_match_exhaustive(
+        &mut self,
+        scrut_ty: &Type,
+        arms: &[MatchArm],
+        span: Span,
+    ) -> Result<()> {
+        let mut rows = Vec::new();
+        for arm in arms {
+            rows.push(vec![self.to_cov_pat(&arm.pattern)?]);
+        }
+        let ty = self.resolve(scrut_ty);
+        if !self.covered_rows(&[ty], &rows, span)? {
+            return Err(Error::at(
+                "non-exhaustive match: not all possible values are covered",
+                span,
+            ));
+        }
+        Ok(())
+    }
+
     fn resolve_ctor_name(&self, name: &str, span: Span) -> Result<String> {
         if name.contains("::") {
             if self.ctors.contains_key(name) {
@@ -831,6 +1234,7 @@ impl TypeChecker {
     fn infer_inner(&mut self, expr: &Expr, env: &TypeEnv) -> Result<Type> {
         match &expr.kind {
             ExprKind::Int(_) => Ok(Type::Int),
+            ExprKind::Float(_) => Ok(Type::Float),
             ExprKind::Bool(_) => Ok(Type::Bool),
             ExprKind::String(_) => Ok(Type::String),
             ExprKind::Unit => Ok(Type::Unit),
@@ -971,7 +1375,22 @@ impl TypeChecker {
             ExprKind::Match { scrutinee, arms } => {
                 let scrut_ty = self.infer(scrutinee, env)?;
                 let result_ty = self.fresh();
+                let mut seen_patterns: Vec<CovPat> = Vec::new();
                 for arm in arms {
+                    let cov = self.to_cov_pat(&arm.pattern)?;
+                    if seen_patterns.iter().any(|p| matches!(p, CovPat::Wild)) {
+                        return Err(Error::at(
+                            "unreachable match arm after wildcard pattern",
+                            arm.span,
+                        ));
+                    }
+                    if seen_patterns.contains(&cov) {
+                        return Err(Error::at(
+                            "redundant match arm: pattern is already covered",
+                            arm.span,
+                        ));
+                    }
+                    seen_patterns.push(cov);
                     let mut bindings = Vec::new();
                     self.check_pattern(&arm.pattern, &scrut_ty, &mut bindings)?;
                     let mut arm_env = env.clone();
@@ -981,20 +1400,41 @@ impl TypeChecker {
                     let body_ty = self.infer(&arm.body, &arm_env)?;
                     self.unify(&result_ty, &body_ty, arm.span)?;
                 }
+                self.check_match_exhaustive(&scrut_ty, arms, expr.span)?;
                 Ok(result_ty)
             }
             ExprKind::BinOp { op, left, right } => {
                 let lt = self.infer(left, env)?;
                 let rt = self.infer(right, env)?;
                 match op {
-                    BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Mod => {
+                    BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div => {
+                        let is_float = matches!(self.resolve(&lt), Type::Float)
+                            || matches!(self.resolve(&rt), Type::Float);
+                        if is_float {
+                            self.unify(&lt, &Type::Float, left.span)?;
+                            self.unify(&rt, &Type::Float, right.span)?;
+                            Ok(Type::Float)
+                        } else {
+                            self.unify(&lt, &Type::Int, left.span)?;
+                            self.unify(&rt, &Type::Int, right.span)?;
+                            Ok(Type::Int)
+                        }
+                    }
+                    BinOp::Mod => {
                         self.unify(&lt, &Type::Int, left.span)?;
                         self.unify(&rt, &Type::Int, right.span)?;
                         Ok(Type::Int)
                     }
                     BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => {
-                        self.unify(&lt, &Type::Int, left.span)?;
-                        self.unify(&rt, &Type::Int, right.span)?;
+                        let is_float = matches!(self.resolve(&lt), Type::Float)
+                            || matches!(self.resolve(&rt), Type::Float);
+                        if is_float {
+                            self.unify(&lt, &Type::Float, left.span)?;
+                            self.unify(&rt, &Type::Float, right.span)?;
+                        } else {
+                            self.unify(&lt, &Type::Int, left.span)?;
+                            self.unify(&rt, &Type::Int, right.span)?;
+                        }
                         Ok(Type::Bool)
                     }
                     BinOp::And | BinOp::Or => {
@@ -1020,8 +1460,12 @@ impl TypeChecker {
             }
             ExprKind::Neg(inner) => {
                 let ty = self.infer(inner, env)?;
-                self.unify(&ty, &Type::Int, inner.span)?;
-                Ok(Type::Int)
+                if matches!(self.resolve(&ty), Type::Float) {
+                    Ok(Type::Float)
+                } else {
+                    self.unify(&ty, &Type::Int, inner.span)?;
+                    Ok(Type::Int)
+                }
             }
             ExprKind::Tuple(elems) => {
                 let mut tys = Vec::new();
@@ -1164,6 +1608,7 @@ impl TypeChecker {
                 Ok(())
             }
             PatternKind::Int(_) => self.unify(expected, &Type::Int, pat.span),
+            PatternKind::Float(_) => self.unify(expected, &Type::Float, pat.span),
             PatternKind::Bool(_) => self.unify(expected, &Type::Bool, pat.span),
             PatternKind::String(_) => self.unify(expected, &Type::String, pat.span),
             PatternKind::Unit => self.unify(expected, &Type::Unit, pat.span),

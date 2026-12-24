@@ -37,6 +37,7 @@ fn is_lower_name(s: &str) -> bool {
 fn token_text(kind: &TokenKind) -> String {
     match kind {
         TokenKind::Int(n) => n.to_string(),
+        TokenKind::Float(n) => n.to_string(),
         TokenKind::Str(s) => format!("{:?}", s),
         TokenKind::Ident(s) => s.clone(),
         TokenKind::LParen => "(".to_string(),
@@ -962,6 +963,10 @@ impl Parser {
                 self.bump();
                 Ok(Expr::new(ExprKind::Int(n), tok.span))
             }
+            TokenKind::Float(n) => {
+                self.bump();
+                Ok(Expr::new(ExprKind::Float(n), tok.span))
+            }
             TokenKind::Str(s) => {
                 self.bump();
                 Ok(Expr::new(ExprKind::String(s), tok.span))
@@ -1085,8 +1090,12 @@ impl Parser {
                         })?;
                         Ok(Pattern::new(PatternKind::Int(neg), span))
                     }
+                    TokenKind::Float(n) => {
+                        let span = self.bump().span;
+                        Ok(Pattern::new(PatternKind::Float(-n), span))
+                    }
                     _ => Err(Error::at(
-                        "expected an integer literal after `-` in pattern",
+                        "expected a numeric literal after `-` in pattern",
                         tok.span,
                     )),
                 }
@@ -1094,6 +1103,10 @@ impl Parser {
             TokenKind::Int(n) => {
                 self.bump();
                 Ok(Pattern::new(PatternKind::Int(n), tok.span))
+            }
+            TokenKind::Float(n) => {
+                self.bump();
+                Ok(Pattern::new(PatternKind::Float(n), tok.span))
             }
             TokenKind::Str(s) => {
                 self.bump();

@@ -468,3 +468,155 @@ fn main() -> String {
     assert!(out.contains("Box(1, 9)"), "{}", out);
     assert!(out.ends_with(", 1)"), "{}", out);
 }
+
+#[test]
+fn float_literals_arithmetic_and_conversions() {
+    assert_eq!(eval_str("1.5 + 2.5"), "4.0");
+    assert_eq!(eval_str("7.0 / 2.0"), "3.5");
+    assert_eq!(eval_str("2.0 * 3.0 - 1.0"), "5.0");
+    assert_eq!(eval_str("1.5 < 2.0"), "true");
+    assert_eq!(eval_str("intToFloat(3) + 0.5"), "3.5");
+    assert_eq!(eval_str("floatToInt(3.9)"), "3");
+    assert_eq!(eval_str("strToFloat(\"2.5\") * 2.0"), "5.0");
+    assert_eq!(eval_str("floatToStr(1.25)"), "\"1.25\"");
+    assert_eq!(eval_str("floatSqrt(9.0)"), "3.0");
+    assert_eq!(eval_str("floatPow(2.0, 10.0)"), "1024.0");
+}
+
+#[test]
+fn low_precision_float_formats() {
+    assert_eq!(eval_str("fromF16(toF16(1.5))"), "1.5");
+    assert_eq!(eval_str("fromBF16(toBF16(2.25))"), "2.25");
+    assert_eq!(eval_str("fromFP8(toFP8(0.5))"), "0.5");
+    assert_eq!(eval_str("fromF16(15360)"), "1.0");
+    assert_eq!(eval_str("fromBF16(16256)"), "1.0");
+    assert_eq!(eval_str("fromFP8(56)"), "1.0");
+    assert_eq!(eval_str("erf(0.0)"), "0.0");
+    assert_eq!(eval_str("erf(1.0) > 0.84 && erf(1.0) < 0.845"), "true");
+    assert_eq!(eval_str("erfc(1.0) > 0.15 && erfc(1.0) < 0.16"), "true");
+}
+
+#[test]
+fn quantized_math_helpers() {
+    assert_eq!(eval_str("u8DotI8([1, 2, 3], [4, -5, 6])"), "12");
+    assert_eq!(
+        eval_str("dequantizeI8([-2, 0, 2], 0.5)"),
+        "[-1.0, 0.0, 1.0]"
+    );
+    assert_eq!(
+        eval_str("dequantizeU8([0, 128, 255], 0.5, 128)"),
+        "[-64.0, 0.0, 63.5]"
+    );
+}
+
+#[test]
+fn subnormal_float_controls() {
+    let src = r#"
+fn main() -> String {
+    setDenormalsAreZero(false);
+    setFlushToZero(false);
+    let x = strToFloat("1e-320");
+    let before = x + 0.0 == 0.0;
+    setDenormalsAreZero(true);
+    let afterDaz = x + 0.0 == 0.0;
+    setDenormalsAreZero(false);
+    setFlushToZero(true);
+    let afterFtz = x * 1.0 == 0.0;
+    show((before, afterDaz, afterFtz, floatControlState(())))
+}
+"#;
+    let out = run_source(src).map(|v| format_value(&v, false)).unwrap();
+    assert_eq!(out, "(false, true, true, (true, false))");
+}
+
+#[test]
+fn memory_mapped_file_builtins() {
+    let src = r#"
+fn main() -> String {
+    let m = mapFile("examples/smoke.fr");
+    let n = mappedLength(m);
+    let head = mappedSlice(m, 0, 10);
+    let first = mappedByteAt(m, 0);
+    show((n > 0, head, first))
+}
+"#;
+    let out = run_source(src).map(|v| format_value(&v, false)).unwrap();
+    assert!(out.contains("true"), "{}", out);
+    assert!(out.contains("// A smoke"), "{}", out);
+    assert!(out.contains("47"), "{}", out);
+}
+
+#[test]
+fn invisible_unicode_rejected() {
+    assert!(check_source("// comment\u{200B}zero width").is_err());
+    assert!(check_source("fn main() -> Int { 0 } // \u{202E}evil").is_err());
+    assert!(check_source("fn main() -> String { \"a\u{FEFF}b\" }").is_err());
+    assert!(check_source("// normal unicode: naïve café").is_ok());
+}
+
+#[test]
+fn exhaustive_match_checking() {
+    assert!(check_source("fn f(b: Bool) -> Int { match b { true => 1 } }").is_err());
+    assert!(check_source("fn f(o: Option<Int>) -> Int { match o { Some(x) => x } }").is_err());
+    assert!(check_source("fn f(b: Bool) -> Int { match b { true => 1, false => 0 } }").is_ok());
+    assert!(check_source("fn f(o: Option<Int>) -> Int { match o { None => 0, Some(x) => x } }")
+        .is_ok());
+    assert!(check_source(
+        "fn f(p: (Bool, Bool)) -> Int { match p { (true, _) => 1, (false, true) => 2 } }"
+    )
+    .is_err());
+    assert!(check_source(
+        "fn f(p: (Bool, Bool)) -> Int { match p { (true, _) => 1, (false, true) => 2, (false, false) => 3 } }"
+    )
+    .is_ok());
+    assert!(check_source("fn f(x: Int) -> Int { match x { 0 => 1, 1 => 2, _ => 3 } }").is_ok());
+    assert!(check_source("fn f(x: Int) -> Int { match x { 0 => 1 } }").is_err());
+    assert!(check_source("fn f(b: Bool) -> Int { match b { _ => 0, true => 1 } }").is_err());
+    assert!(check_source("fn f(b: Bool) -> Int { match b { true => 0, true => 1, false => 2 } }")
+        .is_err());
+    assert!(check_source("fn f<T>(x: T) -> Int { match x { _ => 0 } }").is_ok());
+}
+
+#[test]
+fn command_and_parallelism_builtins() {
+    assert_eq!(eval_str("runCommand(\"echo\", [\"hello\"])"), "\"hello\\n\"");
+    assert_eq!(eval_str("availableParallelism(()) > 0"), "true");
+}
+
+#[test]
+fn tcp_connect_and_roundtrip() {
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let server = std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let mut buf = [0u8; 4];
+        stream.read_exact(&mut buf).unwrap();
+        assert_eq!(&buf, b"ping");
+        stream.write_all(b"pong").unwrap();
+    });
+    let src = format!(
+        r#"{{ let c = tcpConnect("127.0.0.1", {}); tcpWrite(c, "ping"); let reply = tcpRead(c, 4); tcpClose(c); reply }}"#,
+        port
+    );
+    let (_, value) = eval_expression(&src).unwrap();
+    assert_eq!(format_value(&value, true), "\"pong\"");
+    server.join().unwrap();
+}
+
+#[test]
+fn c_abi_eval_and_free() {
+    use std::ffi::{CStr, CString};
+    let src = CString::new("1 + 2").unwrap();
+    let ptr = unsafe { frottle::frottle_eval(src.as_ptr()) };
+    assert!(!ptr.is_null());
+    let out = unsafe { CStr::from_ptr(ptr) }.to_str().unwrap().to_string();
+    unsafe { frottle::frottle_free_string(ptr) };
+    assert_eq!(out, "3 : Int");
+    let bad = CString::new("1 + true").unwrap();
+    let ptr = unsafe { frottle::frottle_eval(bad.as_ptr()) };
+    let out = unsafe { CStr::from_ptr(ptr) }.to_str().unwrap().to_string();
+    unsafe { frottle::frottle_free_string(ptr) };
+    assert!(out.starts_with("error:"), "{}", out);
+}
