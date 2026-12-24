@@ -129,6 +129,7 @@ enum Stmt {
 
 struct MatchArm {
     pat: Pattern,
+    guard: Option<Expr>,
     body: Expr,
 }
 
@@ -1346,9 +1347,18 @@ fn parseMatch(p: Parser) -> Expr {
         || !atTag(p, "}") && !atTag(p, "end of input"),
         || {
             let pat = parsePattern(p);
+            let guard = if atIdent(p, "if") {
+                bumpTok(p);
+                Some(parseExpr(p))
+            } else {
+                None
+            };
             expectTag(p, "=>");
             let body = parseExpr(p);
-            spaceUpdateNormal(arms, Cons(MatchArm { pat: pat, body: body }, spaceRead(arms)));
+            spaceUpdateNormal(
+                arms,
+                Cons(MatchArm { pat: pat, guard: guard, body: body }, spaceRead(arms))
+            );
             if atTag(p, ",") {
                 bumpTok(p);
                 ()
@@ -2375,7 +2385,17 @@ fn tryArms(
     match arms {
         Nil => error("non-exhaustive match at runtime"),
         Cons(arm, rest) => match matchPattern(ctx, arm.pat, v) {
-            Some(bs) => evalExpr(ctx, arm.body, append(bs, env)),
+            Some(bs) => {
+                let armEnv = append(bs, env);
+                match arm.guard {
+                    None => evalExpr(ctx, arm.body, armEnv),
+                    Some(g) => match evalExpr(ctx, g, armEnv) {
+                        VBool(true) => evalExpr(ctx, arm.body, armEnv),
+                        VBool(false) => tryArms(ctx, rest, v, env),
+                        _ => error("match guard must be Bool"),
+                    },
+                }
+            },
             None => tryArms(ctx, rest, v, env),
         },
     }
