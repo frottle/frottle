@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
 // Frottle self-hosted interpreter.
+// frinter-allow: normal-space
+// frinter-allow: banned-tokens
 //
 // This file is a Frottle program that lexes, parses, and evaluates Frottle
 // programs. It is the stage-1 implementation of the language; the Rust binary
@@ -2061,7 +2063,8 @@ fn valueEqualFields(xs: List<(String, Value)>, ys: List<(String, Value)>) -> Boo
         Nil => match ys { Nil => true, _ => false },
         Cons((n1, v1), xrest) => match ys {
             Nil => false,
-            Cons((n2, v2), yrest) => n1 == n2 && valueEqual(v1, v2) && valueEqualFields(xrest, yrest),
+            Cons((n2, v2), yrest) => n1 == n2 && valueEqual(v1, v2)
+                && valueEqualFields(xrest, yrest),
         },
     }
 }
@@ -2074,9 +2077,18 @@ fn valueEqual(a: Value, b: Value) -> Bool {
         VStr(x) => match b { VStr(y) => x == y, _ => false },
         VUnit => match b { VUnit => true, _ => false },
         VTuple(xs) => match b { VTuple(ys) => valueEqualList(xs, ys), _ => false },
-        VArray(xs) => match b { VArray(ys) => valueEqualList(arrayToList(xs), arrayToList(ys)), _ => false },
-        VData(n1, f1) => match b { VData(n2, f2) => n1 == n2 && valueEqualList(f1, f2), _ => false },
-        VRecord(n1, f1) => match b { VRecord(n2, f2) => n1 == n2 && valueEqualFields(f1, f2), _ => false },
+        VArray(xs) => match b {
+            VArray(ys) => valueEqualList(arrayToList(xs), arrayToList(ys)),
+            _ => false,
+        },
+        VData(n1, f1) => match b {
+            VData(n2, f2) => n1 == n2 && valueEqualList(f1, f2),
+            _ => false,
+        },
+        VRecord(n1, f1) => match b {
+            VRecord(n2, f2) => n1 == n2 && valueEqualFields(f1, f2),
+            _ => false,
+        },
         _ => false,
     }
 }
@@ -2090,7 +2102,11 @@ fn installEnumVariants(ctx: Ctx, enumName: String, vs: List<VariantDecl>) -> Uni
         Cons(v, rest) => {
             let canonical = enumName ++ "::" ++ v.name;
             let arity = length(v.fields);
-            let value = if arity == 0 { VData(canonical, Nil) } else { VCtor(canonical, arity, Nil) };
+            let value = if arity == 0 {
+                VData(canonical, Nil)
+            } else {
+                VCtor(canonical, arity, Nil)
+            };
             globalDefine(ctx, canonical, value);
             match findCtorCanonical(spaceRead(ctx.ctors), v.name) {
                 None => {
@@ -2308,15 +2324,23 @@ fn evalLetRec(
     value: Expr,
     env: List<(String, Value)>,
 ) -> List<(String, Value)> {
-    match pat {
-        PVar(name) => {
-            let cell: Space<Value> = spaceNew(VUnit);
-            let env2 = Cons((name, VCell(cell)), env);
-            let v = evalExpr(ctx, value, env2);
-            spaceUpdateNormal(cell, v);
-            env2
-        },
-        _ => error("recursive let binding must be a variable"),
+    let isLambda = match value {
+        ELambda(_, _) => true,
+        _ => false,
+    };
+    if !isLambda {
+        error("recursive let binding must be a function")
+    } else {
+        match pat {
+            PVar(name) => {
+                let cell: Space<Value> = spaceNew(VUnit);
+                let env2 = Cons((name, VCell(cell)), env);
+                let v = evalExpr(ctx, value, env2);
+                spaceUpdateNormal(cell, v);
+                env2
+            },
+            _ => error("recursive let binding must be a variable"),
+        }
     }
 }
 
@@ -2946,11 +2970,19 @@ fn callBuiltin(ctx: Ctx, name: String, args: List<Value>) -> Value {
         let f = argOf(args, 0);
         let xs = arrayToList(asArray(argOf(args, 1)));
         let ys = arrayToList(asArray(argOf(args, 2)));
-        VArray(arrayNew(zipApplyLoop(ctx, f, xs, ys)))
+        if length(xs) != length(ys) {
+            error("arrayZipWith expects equal-length arrays")
+        } else {
+            VArray(arrayNew(zipApplyLoop(ctx, f, xs, ys)))
+        }
     } else if name == "arrayGenerate" {
         let n = asInt(argOf(args, 0));
         let f = argOf(args, 1);
-        VArray(arrayNew(generateLoop(ctx, f, 0, n)))
+        if n < 0 {
+            error("arrayGenerate expects a non-negative length")
+        } else {
+            VArray(arrayNew(generateLoop(ctx, f, 0, n)))
+        }
     } else if name == "arrayFold" {
         let f = argOf(args, 0);
         let acc = spaceNew(argOf(args, 1));
@@ -3172,7 +3204,7 @@ fn runProgram(path: String) -> Unit {
 }
 
 #[unconfined]
-fn main() {
+fn main() -> Unit {
     let fromArgs = if argCount(()) > 0 { argAt(0) } else { "" };
     let path = if strLength(fromArgs) > 0 { fromArgs } else { envVar("FROTTLE_PROGRAM") };
     if strLength(path) == 0 {

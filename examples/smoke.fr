@@ -40,7 +40,7 @@ fn distSquared(p: Point) -> Int {
 }
 
 #[unconfined]
-fn main() {
+fn main() -> Unit {
     let p = makePoint(3, 4);
     let t = Node(Leaf, 42, Leaf);
     let double = |x: Int| x * 2;

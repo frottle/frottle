@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
 // Frottle benchmark suite.
+// frinter-allow: normal-space
 //
 // Run with:
 //   cargo build --release
@@ -36,7 +37,8 @@ fn benchMapFilter() -> Int {
     let filtered = filter(|x: Int| x % 4 == 0, mapped);
     let total = sum(filtered);
     let end = nowNanos(());
-    println("map_filter ms=" ++ intToStr((end - start) / 1000000) ++ " checksum=" ++ intToStr(total));
+    let ms = intToStr((end - start) / 1000000);
+    println("map_filter ms=" ++ ms ++ " checksum=" ++ intToStr(total));
     total
 }
 
@@ -55,7 +57,8 @@ fn benchQuantizedDot() -> Int {
     let start = nowNanos(());
     let total = quantLoop(a, b, 200, 0);
     let end = nowNanos(());
-    println("quantized_dot ms=" ++ intToStr((end - start) / 1000000) ++ " checksum=" ++ intToStr(total));
+    let ms = intToStr((end - start) / 1000000);
+    println("quantized_dot ms=" ++ ms ++ " checksum=" ++ intToStr(total));
     total
 }
 
@@ -77,7 +80,9 @@ fn benchDiffMemory() -> Int {
     diffLoop(s, 200);
     let v = spaceRead(s);
     let end = nowNanos(());
-    println("diff_memory ms=" ++ intToStr((end - start) / 1000000) ++ " b=" ++ intToStr(v.b) ++ " " ++ memoryStats(()));
+    let ms = intToStr((end - start) / 1000000);
+    println("diff_memory ms=" ++ ms ++ " b=" ++ intToStr(v.b) ++ " "
+        ++ memoryStats(()));
     v.b
 }
 
@@ -99,7 +104,9 @@ fn benchNormalMemory() -> Int {
     normalLoop(s, 200);
     let v = spaceRead(s);
     let end = nowNanos(());
-    println("normal_memory ms=" ++ intToStr((end - start) / 1000000) ++ " b=" ++ intToStr(v.b) ++ " " ++ memoryStats(()));
+    let ms = intToStr((end - start) / 1000000);
+    println("normal_memory ms=" ++ ms ++ " b=" ++ intToStr(v.b) ++ " "
+        ++ memoryStats(()));
     v.b
 }
 
@@ -121,7 +128,7 @@ fn benchFloatMath() -> Int {
 }
 
 #[unconfined]
-fn main() {
+fn main() -> Unit {
     let a = benchListSum();
     let b = benchMapFilter();
     let c = benchQuantizedDot();

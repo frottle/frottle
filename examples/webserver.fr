@@ -85,7 +85,7 @@ fn serve(listener: Int, state: Space<State>) -> Unit {
 }
 
 #[unconfined]
-fn main() {
+fn main() -> Unit {
     let port = envPort();
     let state = spaceNew(State { requests: 0, rootHits: 0 });
     let listener = tcpListen(port);
