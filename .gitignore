@@ -1,2 +1,3 @@
-/target/
+target/
+.repos/
 FIREJAIL.md

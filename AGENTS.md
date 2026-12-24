@@ -1,11 +1,16 @@
 # Working with this repository
 
-Frottle is a functional language in the style of Rattle, implemented in Rust
-at the repository root (`Cargo.toml`, `src/`, `lib/prelude.fr`, `examples/`).
+Frottle is a functional language in the style of Rattle. All toolchain source
+is written in Frottle (`selfhost/frottle.fr`, `lib/prelude.fr`, `examples/`,
+packages in the `frackages` repo, `frmanager` in the `frmanager` repo). There
+is no Rust source in this repository.
 
-- Build and test with `cargo build` and `cargo test`.
+- `bootstrap/frottle-seed` is a prebuilt stage-0 seed binary used only to
+  start the self-hosted interpreter:
+  `./bootstrap/frottle-seed run selfhost/frottle.fr <file.fr> [args...]`.
 - Language files use the `.fr` extension.
-- Keep the compiler dependency-free (Rust standard library only).
+- Keep the compiler/interpreter dependency-free and written in Frottle.
+- All code is AGPL-3.0-or-later.
 - The `rattle/`, `antt/`, and `x86-model/` folders are the original Rattle
   artifacts kept for reference. If you write Rattle or AnTT code there, read
   the matching skill first:

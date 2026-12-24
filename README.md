@@ -3,10 +3,10 @@
 **Rattle, but functional.** Programming in Frottle is called **frotting**.
 
 Frottle is a working statically typed functional programming language with
-Rattle's surface feel and verification-oriented design. It keeps Rattle's
-Rust-like syntax — `fn`, `enum`, `struct`, `match`, generics, attributes, and
-`requires`/`ensures` contracts — and makes the core purely functional:
+Rattle's surface feel, a pure functional core, and its own identity:
 
+- Rust-like surface syntax — `fn`, `enum`, `struct`, `match`, generics,
+  attributes, and `requires`/`ensures` contracts;
 - immutable bindings and expression-oriented blocks;
 - algebraic data types and exhaustive, redundancy-checked pattern matching;
 - first-class functions, closures, and partial application;
@@ -18,16 +18,16 @@ Rust-like syntax — `fn`, `enum`, `struct`, `match`, generics, attributes, and
   control, `erf`/`erfc`, and quantized dequantization/dot-product helpers;
 - a hybrid diff-based memory manager (spaces, structural diffs, compaction,
   stale-safe handles) on top of normal allocation;
-- memory mapping, direct I/O, TCP sockets, process spawning, CPU pinning, and a
-  C ABI (`cdylib`) for embedding;
-- a prelude, REPL, and `run`/`check`/`eval` commands.
+- memory mapping, direct I/O, TCP sockets, process spawning, CPU pinning, and
+  CLI arguments;
+- a self-hosted interpreter written in Frottle (`selfhost/frottle.fr`), a
+  prelude in Frottle (`lib/prelude.fr`), a package manager written in Frottle
+  ([`frottle/frmanager`](https://github.com/frottle/frmanager)), and packages
+  in [`frottle/frackages`](https://github.com/frottle/frackages).
 
-Frottle is implemented in Rust with no external dependencies (standard
-library only). It was guided by Stephen Diehl's
-[*Write You a Haskell*](https://sdiehl.github.io/write-you-a-haskell/) and
-starts from the ideas of Rattle: a small, fast, correctness-focused language.
-The original Rattle, AnTT, and x86-model sources remain in `rattle/`, `antt/`,
-and `x86-model/` for reference under their original licenses.
+All toolchain source in this repository is Frottle. There is no Rust source
+here. `bootstrap/frottle-seed` is a prebuilt stage-0 seed binary used only to
+start the self-hosted interpreter; see `bootstrap/README.md`.
 
 See [`AUDIT_RESPONSE.md`](AUDIT_RESPONSE.md) for how Frottle addresses the
 ML/architecture audit and the lineage/attribution audit.
@@ -35,23 +35,17 @@ ML/architecture audit and the lineage/attribution audit.
 ## Quick start
 
 ```sh
-cargo build --release
-cargo run --release -- run examples/smoke.fr
-cargo run --release -- run examples/webserver.fr
-cargo run --release -- repl
-```
+# Run a program with the self-hosted Frottle interpreter
+./bootstrap/frottle-seed run selfhost/frottle.fr examples/smoke.fr
 
-You can also evaluate a single expression with the prelude loaded:
+# Run the webserver demo
+./bootstrap/frottle-seed run selfhost/frottle.fr examples/webserver.fr
 
-```sh
-cargo run --release -- eval 'map(|x: Int| x * 2, [1, 2, 3])'
-# [2, 4, 6] : List Int
-```
+# Run the benchmark
+./bootstrap/frottle-seed run selfhost/frottle.fr examples/benchmark.fr
 
-Typecheck a file without running it:
-
-```sh
-cargo run --release -- check examples/smoke.fr
+# Install Frottle system-wide with the Frottle-written package manager
+./bootstrap/frottle-seed run frmanager/frmanager.fr install
 ```
 
 ## A tour of Frottle
@@ -127,21 +121,6 @@ Type parameters are declared explicitly (`fn map<T, U>(...)`), and calls
 instantiate them automatically. Type inference fills in local bindings,
 closures, and expressions.
 
-### Lists
-
-List literals and list patterns are shorthand for `List::Nil` and
-`List::Cons`:
-
-```frottle
-let xs = [1, 2, 3];
-let ys = match xs {
-    [] => 0,
-    [x] => x,
-    [x, y] => x + y,
-    _ => -1,
-};
-```
-
 ### Floats and quantized math
 
 ```frottle
@@ -191,7 +170,7 @@ reject stale reads after free/reuse.
 
 Builtins: `spaceNew`, `spaceRead`, `spaceUpdate`, `spaceUpdateNormal`,
 `spaceUpdateDiff`, `spaceCompact`, `spaceFree`, `spaceAlive`, `spaceDiffDepth`,
-`spaceIsDiff`, `memoryStats`.
+`spaceIsDiff`, `memoryStats`, `memoryResetStats`.
 
 ### Memory mapping, sockets, processes, and system access
 
@@ -201,8 +180,8 @@ Builtins: `spaceNew`, `spaceRead`, `spaceUpdate`, `spaceUpdateNormal`,
 - `tcpListen(port)`, `tcpListenOn(host, port)`, `tcpLocalPort(fd)`,
   `tcpAccept(fd)`, `tcpConnect(host, port)`, `tcpRead(fd, maxBytes)`,
   `tcpWrite(fd, data)`, `tcpClose(fd)`, `tcpSetZeroCopy(fd, enabled)`.
-- `runCommand(cmd, args)`, `envVar(name)`, `availableParallelism(())`,
-  `pinCpu(cpu)`, `nowNanos(())`.
+- `runCommand(cmd, args)`, `envVar(name)`, `argCount(())`, `argAt(i)`,
+  `availableParallelism(())`, `pinCpu(cpu)`, `nowNanos(())`.
 
 ### Contracts and attributes
 
@@ -219,9 +198,9 @@ request stores only the changed fields, and `/stats` reports the hybrid memory
 manager counters.
 
 ```sh
-cargo run --release -- run examples/webserver.fr
+./bootstrap/frottle-seed run selfhost/frottle.fr examples/webserver.fr
 # or choose a port:
-FROTTLE_PORT=18080 cargo run --release -- run examples/webserver.fr
+FROTTLE_PORT=18080 ./bootstrap/frottle-seed run selfhost/frottle.fr examples/webserver.fr
 
 curl http://127.0.0.1:8080/
 curl http://127.0.0.1:8080/stats
@@ -236,37 +215,16 @@ Routes: `/`, `/stats`, `/health`, and 404 for anything else.
 diff vs normal memory updates, and float math:
 
 ```sh
-cargo build --release
-./target/release/frottle run examples/benchmark.fr
+./bootstrap/frottle-seed run selfhost/frottle.fr examples/benchmark.fr
 ```
 
-## CLI
+## Packages
 
-```
-frottle run <file.fr>        Typecheck and run a Frottle program
-frottle check <file.fr>      Typecheck a Frottle program
-frottle eval <expression>    Evaluate an expression with the prelude
-frottle repl                 Start an interactive session
-frottle version              Print the version
-frottle help                 Show help
-```
-
-## C ABI
-
-The library also builds as a `cdylib` and exports:
-
-```c
-char *frottle_eval(const char *source);
-char *frottle_run(const char *source);
-void  frottle_free_string(char *ptr);
-```
-
-## Testing
-
-```sh
-cargo test
-cargo clippy --all-targets -- -D warnings
-```
+- [`frottle/frmanager`](https://github.com/frottle/frmanager) — package manager
+  written in Frottle; installs Frottle system-wide and builds packages on
+  device.
+- [`frottle/frackages`](https://github.com/frottle/frackages) — Frottle
+  packages, starting with the radical `frinter` linter.
 
 ## License
 
