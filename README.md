@@ -35,8 +35,10 @@ Rattle's surface feel, a pure functional core, and its own identity:
 
 All toolchain source in this repository is Frottle. There is no Rust source
 here. `bootstrap/frottle-seed` is a prebuilt stage-0 seed binary used only to
-start the self-hosted interpreter; its SHA-256, source commit in git history,
-and reproducible build recipe are documented in `bootstrap/README.md`.
+start the self-hosted interpreter; its SHA-256 and stage-0 provenance are
+documented in `bootstrap/README.md` (the baseline stage-0 source is in git
+history at `5428e06fd`; later runtime primitives were added to the seed
+binary, so the current seed is not reproducible from the repo tree alone).
 
 See [`AUDIT_RESPONSE.md`](AUDIT_RESPONSE.md) for how Frottle addresses the
 ML/architecture audit and the lineage/attribution audit.

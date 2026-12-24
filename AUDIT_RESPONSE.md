@@ -83,7 +83,8 @@ flags exhaust Linux's VMA limit near 64 GiB.
   `mlockMapped`/`munlockMapped` pin/unpin pages; `madviseMapped` exposes
   `madvise`; `numaBindMapped` exposes `mbind`; `readFileDirect` performs
   aligned `O_DIRECT` reads.
-- The hybrid diff-based memory manager (`src/memory.rs`) manages occupied
+- The hybrid diff-based memory manager (runtime primitive in the stage-0 seed)
+  manages occupied
   spaces with normal replacement or structural-diff updates, automatic
   compaction, free-list reuse, and generation-tagged stale-safe handles.
   Compaction prevents unbounded patch chains and slot reuse avoids
@@ -119,8 +120,8 @@ prompt injection; `SEV`/`TDX` and newer CPUID excluded.
   (`const N: Int = 4; const MASK: Int = N - 1;`); there is no Rattle-style
   refusal of const arithmetic.
 - There is no monomorphization fuel/table-space limit. Depth guards are
-  generous (type inference 2000, call depth 2000, expression depth 8000),
-  execute on a 128 MiB evaluation stack, and return normal `Error`s rather
+  generous (type inference 2000, call depth 6000, expression depth 8000),
+  execute on a 256 MiB evaluation stack, and return normal `Error`s rather
   than aborting with `SIGTRAP`. Deep programs still get clean diagnostics
   (tested with 5000-term chains and infinite recursion).
 - There is no `.rs` dialect. Frottle has no unsafe expression at all, so
@@ -137,10 +138,11 @@ ports, a handful of mismatched copyright headers, and the need for clear
 attribution.
 
 **Frottle provenance:**
-- The Frottle implementation in `src/`, `lib/prelude.fr`, `examples/`, and
-  `tests/` is original code written for this repository. It is dependency-free
-  (Rust standard library only; no crates, no vendored third-party libraries,
-  no generated tables copied from upstream).
+- The Frottle implementation in `selfhost/`, `lib/prelude.fr`, `examples/`,
+  and the package repositories is original code written for this project. The
+  repository source tree is Frottle-only; the prebuilt stage-0 seed is
+  documented in `bootstrap/README.md` (no vendored third-party libraries or
+  generated upstream tables).
 - `rattle/`, `antt/`, `x86-model/`, and `skills/` are the original Rattle
   artifacts kept unchanged for reference, with their original licenses and
   notices (`rattle/LICENSE`, `rattle/NOTICE`, `antt/LICENSE`,
@@ -152,7 +154,7 @@ attribution.
     inference implementation.
   - DiffMem (<https://github.com/Growth-Kinetics/DiffMem>, MIT) and DiffKV
     (<https://arxiv.org/html/2412.03131v3>) — differential storage and
-    compaction inspiration for `src/memory.rs`.
+    compaction inspiration for the runtime diff-memory manager.
 - No file in this repository claims copyright over upstream tables or ports
   that it did not author.
 
@@ -184,19 +186,24 @@ without removing Frottle's quirks:
   `u8DotI8Array`, and `dequantizeU8Array`; arrays are immutable and pure.
 - **Currying:** documented printed types (`add(10) : Int -> Int`) and
   declaration syntax; qualified constructors are recommended.
-- **Bootstrap trust:** `bootstrap/README.md` records the seed SHA-256, the
-  exact git-history commit containing the stage-0 source, and a reproducible
-  build recipe.
+- **Bootstrap trust:** `bootstrap/README.md` records the current seed
+  SHA-256 and its stage-0 provenance. The baseline stage-0 source is in git
+  history at `5428e06fd`; later language primitives were added to the seed
+  binary, so the current seed is not reproducible from the repo tree alone
+  (accepted risk).
 - **Frackages:** the name stays (it is part of Frottle's identity); discoverability
   is handled through `frmanager list`/`search` and the org profile.
 
 ## 4. Verification
 
-All audit-related features are covered by `cargo test` (43 tests) and the
-demo/benchmark examples:
+All audit-related features are exercised by the Frottle toolchain and
+examples:
 
 - `examples/webserver.fr` — HTTP server written in Frottle using TCP builtins
   and a diff-managed `State` space; `/stats` exposes `memoryStats(())`.
-- `examples/benchmark.fr` — list/map/filter, quantized dot product, diff vs
-  normal memory updates, and float math timings.
-- `cargo clippy --all-targets -- -D warnings` is clean.
+- `examples/benchmark.fr`, `examples/ml.fr` — list/map/filter, quantized dot
+  product, diff vs normal memory updates, float math, and ML training.
+- 27 frackages packages typecheck and pass the Frottle-written `frinter`
+  linter; 34 Frottle source files lint clean.
+- `frmanager` installs, updates, removes, and runs packages using Frottle
+  builtins (no system commands).
