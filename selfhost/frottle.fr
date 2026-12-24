@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//
 // Frottle self-hosted interpreter.
 //
 // This file is a Frottle program that lexes, parses, and evaluates Frottle
@@ -2532,7 +2534,7 @@ fn knownBuiltinArity(name: String) -> Option<Int> {
             "toBF16", "fromBF16", "toFP8", "fromFP8", "mapFile", "mappedLength",
             "mlockMapped", "munlockMapped", "readFileDirect", "pinCpu",
             "setFlushToZero", "setDenormalsAreZero", "floatControlState",
-            "argCount", "argAt", "splitLines"
+            "argCount", "argAt", "splitLines", "strIsAscii"
         ]
     ) {
         Some(1)
@@ -2617,6 +2619,8 @@ fn callBuiltin(ctx: Ctx, name: String, args: List<Value>) -> Value {
         VStr(argAt(asInt(argOf(args, 0)) + 1))
     } else if name == "splitLines" {
         stringsToTargetList(splitLines(asStr(argOf(args, 0))))
+    } else if name == "strIsAscii" {
+        VBool(strIsAscii(asStr(argOf(args, 0))))
     } else if name == "strChars" {
         stringsToTargetList(strChars(asStr(argOf(args, 0))))
     } else if name == "strContains" {

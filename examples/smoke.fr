@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//
 // A smoke test for Frottle.
 
 enum Tree<T> {
