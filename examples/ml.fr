@@ -1,0 +1,91 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//
+// Machine learning in Frottle: linear regression + softmax on contiguous arrays.
+
+fn gradWLoop(
+    xs: Array<Float>,
+    ys: Array<Float>,
+    w: Float,
+    b: Float,
+    i: Int,
+    n: Int,
+    acc: Float,
+) -> Float {
+    if i >= n {
+        acc
+    } else {
+        let x = arrayGet(xs, i);
+        let err = x * w + b - arrayGet(ys, i);
+        gradWLoop(xs, ys, w, b, i + 1, n, acc + err * x)
+    }
+}
+
+fn gradBLoop(
+    xs: Array<Float>,
+    ys: Array<Float>,
+    w: Float,
+    b: Float,
+    i: Int,
+    n: Int,
+    acc: Float,
+) -> Float {
+    if i >= n {
+        acc
+    } else {
+        let err = arrayGet(xs, i) * w + b - arrayGet(ys, i);
+        gradBLoop(xs, ys, w, b, i + 1, n, acc + err)
+    }
+}
+
+fn trainLoop(
+    xs: Array<Float>,
+    ys: Array<Float>,
+    w: Float,
+    b: Float,
+    lr: Float,
+    epochs: Int,
+    n: Int,
+) -> (Float, Float) {
+    if epochs <= 0 {
+        (w, b)
+    } else {
+        let gw = gradWLoop(xs, ys, w, b, 0, n, 0.0) / intToFloat(n);
+        let gb = gradBLoop(xs, ys, w, b, 0, n, 0.0) / intToFloat(n);
+        trainLoop(xs, ys, w - lr * gw, b - lr * gb, lr, epochs - 1, n)
+    }
+}
+
+fn mseLoop(a: Array<Float>, b: Array<Float>, i: Int, n: Int, acc: Float) -> Float {
+    if i >= n {
+        acc / intToFloat(n)
+    } else {
+        let d = arrayGet(a, i) - arrayGet(b, i);
+        mseLoop(a, b, i + 1, n, acc + d * d)
+    }
+}
+
+fn softmax(a: Array<Float>) -> Array<Float> {
+    let n = arrayLength(a);
+    let m = arrayFold(|acc: Float, x: Float| if x > acc { x } else { acc }, arrayGet(a, 0), a);
+    let exps = arrayMap(|x: Float| floatExp(x - m), a);
+    let total = arrayFold(|acc: Float, x: Float| acc + x, 0.0, exps);
+    arrayMap(|x: Float| x / total, exps)
+}
+
+#[unconfined]
+fn main() -> Unit {
+    let xs = arrayNew([0.0, 1.0, 2.0, 3.0, 4.0]);
+    let ys = arrayNew([1.0, 3.0, 5.0, 7.0, 9.0]);
+    let start = nowNanos(());
+    let (w, b) = trainLoop(xs, ys, 0.0, 0.0, 0.05, 600, arrayLength(xs));
+    let elapsed = (nowNanos(()) - start) / 1000000;
+    let preds = arrayMap(|x: Float| x * w + b, xs);
+    let loss = mseLoop(preds, ys, 0, arrayLength(xs), 0.0);
+    println("linear_regression w=" ++ floatToStr(w) ++ " b=" ++ floatToStr(b)
+        ++ " loss=" ++ floatToStr(loss) ++ " ms=" ++ intToStr(elapsed));
+    let logits = arrayNew([2.0, 1.0, 0.1]);
+    println("softmax=" ++ show(softmax(logits)));
+    let gelu = arrayMap(|x: Float| 0.5 * x * (1.0 + erf(x / 1.4142135623730951)), logits);
+    println("gelu=" ++ show(gelu));
+    ()
+}

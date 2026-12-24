@@ -169,6 +169,7 @@ struct ConstDecl {
 }
 
 enum Decl {
+    DImport(String),
     DEnum(EnumDecl),
     DStruct(StructDecl),
     DFn(FnDecl),
@@ -781,7 +782,7 @@ fn isKeywordName(s: String) -> Bool {
     s == "fn" || s == "pub" || s == "enum" || s == "struct" || s == "const"
         || s == "let" || s == "rec" || s == "if" || s == "else" || s == "match"
         || s == "true" || s == "false" || s == "requires" || s == "ensures"
-        || s == "type"
+        || s == "type" || s == "import"
 }
 
 fn isUpperName(s: String) -> Bool {
@@ -1538,7 +1539,18 @@ fn parsePrimary(p: Parser) -> Expr {
 
 #[unconfined]
 fn parseDecl(p: Parser) -> Decl {
-    if atIdent(p, "fn") {
+    if atIdent(p, "import") {
+        expectIdentWord(p, "import");
+        let path = match peekTok(p).kind {
+            TStr(s) => {
+                bumpTok(p);
+                s
+            },
+            _ => parseError(p, "expected string path after import"),
+        };
+        expectTag(p, ";");
+        DImport(path)
+    } else if atIdent(p, "fn") {
         DFn(parseFn(p))
     } else if atIdent(p, "enum") {
         DEnum(parseEnum(p))
@@ -2653,7 +2665,7 @@ fn knownBuiltinArity(name: String) -> Option<Int> {
             "mlockMapped", "munlockMapped", "readFileDirect", "pinCpu",
             "setFlushToZero", "setDenormalsAreZero", "floatControlState",
             "argCount", "argAt", "splitLines", "strIsAscii", "spaceTryRead",
-            "arrayNew", "arrayLength", "arrayToList"
+            "arrayNew", "arrayLength", "arrayToList", "readBytes"
         ]
     ) {
         Some(1)
@@ -2665,7 +2677,7 @@ fn knownBuiltinArity(name: String) -> Option<Int> {
             "tcpRead", "tcpWrite", "tcpSetZeroCopy", "runCommand", "whileLoop",
             "dequantizeI8", "u8DotI8", "mappedByteAt", "madviseMapped",
             "numaBindMapped", "strContains", "strStartsWith", "arrayGet",
-            "arrayMap", "u8DotI8Array"
+            "arrayMap", "u8DotI8Array", "writeBytes"
         ]
     ) {
         Some(2)
@@ -2744,6 +2756,12 @@ fn callBuiltin(ctx: Ctx, name: String, args: List<Value>) -> Value {
         stringsToTargetList(splitLines(asStr(argOf(args, 0))))
     } else if name == "strIsAscii" {
         VBool(strIsAscii(asStr(argOf(args, 0))))
+    } else if name == "writeBytes" {
+        writeBytes(asStr(argOf(args, 0)), arrayNew(arrayToIntList(argOf(args, 1))));
+        VUnit
+    } else if name == "readBytes" {
+        let bs = readBytes(asStr(argOf(args, 0)));
+        VArray(arrayNew(map(|n: Int| VInt(n), arrayToList(bs))))
     } else if name == "strChars" {
         stringsToTargetList(strChars(asStr(argOf(args, 0))))
     } else if name == "strContains" {
@@ -2984,6 +3002,70 @@ fn callBuiltin(ctx: Ctx, name: String, args: List<Value>) -> Value {
 // --- Entry point -----------------------------------------------------------
 
 #[unconfined]
+#[unconfined]
+fn dirName(path: String) -> String {
+    let n = strLength(path);
+    let i = spaceNew(n - 1);
+    let found = spaceNew(-1);
+    whileLoop(
+        || spaceRead(i) >= 0 && spaceRead(found) < 0,
+        || {
+            if strSlice(path, spaceRead(i), spaceRead(i) + 1) == "/" {
+                spaceUpdate(found, spaceRead(i))
+            } else {
+                spaceUpdate(i, spaceRead(i) - 1)
+            }
+        }
+    );
+    if spaceRead(found) < 0 {
+        "."
+    } else {
+        strSlice(path, 0, spaceRead(found))
+    }
+}
+
+fn resolveImport(baseDir: String, rel: String) -> String {
+    if strStartsWith(rel, "/") || baseDir == "." {
+        rel
+    } else {
+        baseDir ++ "/" ++ rel
+    }
+}
+
+#[unconfined]
+fn processImports(ctx: Ctx, decls: List<Decl>, baseDir: String) -> Unit {
+    match decls {
+        Nil => (),
+        Cons(d, rest) => {
+            match d {
+                DImport(rel) => installFile(ctx, resolveImport(baseDir, rel)),
+                _ => (),
+            };
+            processImports(ctx, rest, baseDir)
+        },
+    }
+}
+
+fn localDecls(decls: List<Decl>) -> List<Decl> {
+    match decls {
+        Nil => Nil,
+        Cons(d, rest) => match d {
+            DImport(_) => localDecls(rest),
+            _ => Cons(d, localDecls(rest)),
+        },
+    }
+}
+
+#[unconfined]
+fn installFile(ctx: Ctx, path: String) -> Unit {
+    let src = readFile(path);
+    let prog = parseProgram(src);
+    let base = dirName(path);
+    processImports(ctx, prog.decls, base);
+    installDecls(ctx, localDecls(prog.decls))
+}
+
+#[unconfined]
 fn runProgram(path: String) -> Unit {
     let ctx = Ctx {
         globals: spaceNew(Nil),
@@ -2993,9 +3075,7 @@ fn runProgram(path: String) -> Unit {
     let preludeSrc = readFile("lib/prelude.fr");
     let preludeProg = parseProgram(preludeSrc);
     installDecls(ctx, preludeProg.decls);
-    let src = readFile(path);
-    let prog = parseProgram(src);
-    installDecls(ctx, prog.decls);
+    installFile(ctx, path);
     match globalLookup(ctx, "main") {
         None => (),
         Some(f) => {
