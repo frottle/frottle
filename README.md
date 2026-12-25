@@ -193,6 +193,8 @@ END FUNCTION.
 
 - `Float` literals and operators: `1.5 + 2.5`, `1e-3`, comparisons.
 - Conversions: `intToFloat`, `floatToInt`, `strToFloat`, `floatToStr`.
+- Integer bitwise primitives: `intBitAnd`, `intBitOr`, `intBitXor`,
+  `intShiftLeft`, `intShiftRight` (delegated to by the `bits` package).
 - Low-precision formats: `toF16`/`fromF16`, `toBF16`/`fromBF16`,
   `toFP8`/`fromFP8` (E4M3FN).
 - Math: `floatSqrt`, `floatExp`, `floatLog`, `floatPow`, `floatTanh`,

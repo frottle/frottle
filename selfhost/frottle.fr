@@ -2728,7 +2728,7 @@ DEFINE FUNCTION knownBuiltinArity TAKING name AS String GIVING Option<Int>.
         "mappedByteAt",
         "madviseMapped", "numaBindMapped", "strContains", "strStartsWith", "arrayGet", "arrayMap",
         "u8DotI8Array", "writeBytes", "copyFile", "chmod", "downloadFile", "runFile",
-        "arrayGenerate"]) THEN
+        "arrayGenerate", "intBitAnd", "intBitOr", "intBitXor", "intShiftLeft", "intShiftRight"]) THEN
         GIVE Some(2).
     OTHERWISE
     IF elem(name, ["strSlice", "dequantizeU8", "mappedSlice", "arraySet", "arraySlice", "arrayFold",
@@ -3172,6 +3172,21 @@ DEFINE UNCONFINED FUNCTION callBuiltin TAKING ctx AS Ctx AND name AS String AND 
     IF name IS EQUAL TO "nowNanos" THEN
         GIVE VInt(nowNanos()).
     OTHERWISE
+    IF name IS EQUAL TO "intBitAnd" THEN
+        GIVE VInt(intBitAnd(asInt(argOf(args, 0)), asInt(argOf(args, 1)))).
+    OTHERWISE
+    IF name IS EQUAL TO "intBitOr" THEN
+        GIVE VInt(intBitOr(asInt(argOf(args, 0)), asInt(argOf(args, 1)))).
+    OTHERWISE
+    IF name IS EQUAL TO "intBitXor" THEN
+        GIVE VInt(intBitXor(asInt(argOf(args, 0)), asInt(argOf(args, 1)))).
+    OTHERWISE
+    IF name IS EQUAL TO "intShiftLeft" THEN
+        GIVE VInt(intShiftLeft(asInt(argOf(args, 0)), asInt(argOf(args, 1)))).
+    OTHERWISE
+    IF name IS EQUAL TO "intShiftRight" THEN
+        GIVE VInt(intShiftRight(asInt(argOf(args, 0)), asInt(argOf(args, 1)))).
+    OTHERWISE
     IF name IS EQUAL TO "availableParallelism" THEN
         GIVE VInt(availableParallelism()).
     OTHERWISE
@@ -3194,6 +3209,11 @@ DEFINE UNCONFINED FUNCTION callBuiltin TAKING ctx AS Ctx AND name AS String AND 
         GIVE VUnit.
     OTHERWISE
         GIVE error("unknown builtin `" JOINED WITH name JOINED WITH "`").
+    END IF.
+    END IF.
+    END IF.
+    END IF.
+    END IF.
     END IF.
     END IF.
     END IF.
