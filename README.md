@@ -301,7 +301,8 @@ not require `UNCONFINED`.
   `readFileDirect`.
 - `tcpListen(port)`, `tcpListenOn(host, port)`, `tcpLocalPort(fd)`,
   `tcpAccept(fd)`, `tcpConnect(host, port)`, `tcpRead(fd, maxBytes)`,
-  `tcpWrite(fd, data)`, `tcpClose(fd)`, `tcpSetZeroCopy(fd, enabled)`.
+  `tcpReadBytes(fd, maxBytes)`, `tcpWrite(fd, data)`, `tcpWriteBytes(fd, bytes)`,
+  `tcpClose(fd)`, `tcpSetZeroCopy(fd, enabled)`.
 - `runCommand(cmd, args)`, `envVar(name)`, `argCount(())`, `argAt(i)`,
   `availableParallelism(())`, `pinCpu(cpu)`, `nowNanos(())`, `fileModifiedNanos(path)`.
 
