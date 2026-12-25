@@ -2717,7 +2717,8 @@ DEFINE FUNCTION knownBuiltinArity TAKING name AS String GIVING Option<Int>.
         "fromFP8", "mapFile", "mappedLength", "mlockMapped", "munlockMapped", "readFileDirect",
         "pinCpu", "setFlushToZero", "setDenormalsAreZero", "floatControlState", "argCount", "argAt",
         "splitLines", "strIsAscii", "spaceTryRead", "arrayNew", "arrayLength", "arrayToList",
-        "readBytes", "mkdir", "pathExists", "removePath", "listDir", "checkFile"]) THEN
+        "readBytes", "mkdir", "pathExists", "fileModifiedNanos", "removePath", "listDir",
+        "checkFile"]) THEN
         GIVE Some(1).
     OTHERWISE
     IF elem(name, ["strConcat", "strAt", "writeFile", "floatPow", "spaceUpdate",
@@ -2858,6 +2859,9 @@ DEFINE UNCONFINED FUNCTION callBuiltin TAKING ctx AS Ctx AND name AS String AND 
     OTHERWISE
     IF name IS EQUAL TO "pathExists" THEN
         GIVE VBool(pathExists(asStr(argOf(args, 0)))).
+    OTHERWISE
+    IF name IS EQUAL TO "fileModifiedNanos" THEN
+        GIVE VInt(fileModifiedNanos(asStr(argOf(args, 0)))).
     OTHERWISE
     IF name IS EQUAL TO "removePath" THEN
         PERFORM removePath(asStr(argOf(args, 0))).
@@ -3190,6 +3194,7 @@ DEFINE UNCONFINED FUNCTION callBuiltin TAKING ctx AS Ctx AND name AS String AND 
         GIVE VUnit.
     OTHERWISE
         GIVE error("unknown builtin `" JOINED WITH name JOINED WITH "`").
+    END IF.
     END IF.
     END IF.
     END IF.

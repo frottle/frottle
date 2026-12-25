@@ -301,7 +301,7 @@ not require `UNCONFINED`.
   `tcpAccept(fd)`, `tcpConnect(host, port)`, `tcpRead(fd, maxBytes)`,
   `tcpWrite(fd, data)`, `tcpClose(fd)`, `tcpSetZeroCopy(fd, enabled)`.
 - `runCommand(cmd, args)`, `envVar(name)`, `argCount(())`, `argAt(i)`,
-  `availableParallelism(())`, `pinCpu(cpu)`, `nowNanos(())`.
+  `availableParallelism(())`, `pinCpu(cpu)`, `nowNanos(())`, `fileModifiedNanos(path)`.
 
 ### Contracts and attributes
 
