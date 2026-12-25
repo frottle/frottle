@@ -305,6 +305,9 @@ not require `UNCONFINED`.
   `tcpClose(fd)`, `tcpSetZeroCopy(fd, enabled)`.
 - `runCommand(cmd, args)`, `envVar(name)`, `argCount(())`, `argAt(i)`,
   `availableParallelism(())`, `pinCpu(cpu)`, `nowNanos(())`, `fileModifiedNanos(path)`.
+- `httpRequestUrl(method, url, body)` and
+  `httpRequestRaw(method, url, headers, body)` (raw response bytes with custom
+  HTTP headers; TLS via OpenSSL).
 
 ### Contracts and attributes
 

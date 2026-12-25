@@ -2735,7 +2735,11 @@ DEFINE FUNCTION knownBuiltinArity TAKING name AS String GIVING Option<Int>.
         "dequantizeU8Array", "arrayZipWith", "httpRequestUrl"]) THEN
         GIVE Some(3).
     OTHERWISE
+    IF elem(name, ["httpRequestRaw"]) THEN
+        GIVE Some(4).
+    OTHERWISE
         GIVE None.
+    END IF.
     END IF.
     END IF.
     END IF.
@@ -2881,6 +2885,11 @@ DEFINE UNCONFINED FUNCTION callBuiltin TAKING ctx AS Ctx AND name AS String AND 
     IF name IS EQUAL TO "httpRequestUrl" THEN
         GIVE VStr(httpRequestUrl(asStr(argOf(args, 0)), asStr(argOf(args, 1)), asStr(argOf(args,
             2)))).
+    OTHERWISE
+    IF name IS EQUAL TO "httpRequestRaw" THEN
+        LET bs BE httpRequestRaw(asStr(argOf(args, 0)), asStr(argOf(args, 1)), asStr(argOf(args,
+            2)), asStr(argOf(args, 3))).
+        GIVE VArray(arrayNew(map(WITH b AS Int GIVE VInt(b), arrayToList(bs)))).
     OTHERWISE
     IF name IS EQUAL TO "runFile" THEN
         PERFORM runFile(asStr(argOf(args, 0)), listToStrings(argOf(args, 1))).
@@ -3213,6 +3222,7 @@ DEFINE UNCONFINED FUNCTION callBuiltin TAKING ctx AS Ctx AND name AS String AND 
         GIVE VUnit.
     OTHERWISE
         GIVE error("unknown builtin `" JOINED WITH name JOINED WITH "`").
+    END IF.
     END IF.
     END IF.
     END IF.
